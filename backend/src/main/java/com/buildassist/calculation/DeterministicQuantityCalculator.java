@@ -53,13 +53,11 @@ public final class DeterministicQuantityCalculator {
             }
         }
 
-        if (!plan.reviewReasons().isEmpty()) {
-            plan.reviewReasons().forEach(reason -> issues.add(
-                    new CalculationIssue("NEEDS_REVIEW", reason, null)));
-        }
-        if (needsInput || needsReview) {
+        plan.reviewReasons().forEach(reason -> issues.add(
+                new CalculationIssue("NEEDS_REVIEW", reason, null)));
+        if (needsInput) {
             return new CalculationResult(
-                    needsInput ? CalculationStatus.NEEDS_INPUT : CalculationStatus.NEEDS_REVIEW,
+                    CalculationStatus.NEEDS_INPUT,
                     null, issues, List.of());
         }
 
@@ -99,7 +97,8 @@ public final class DeterministicQuantityCalculator {
                     "The output quantity could not be calculated.",
                     plan.outputReference())));
         }
-        return new CalculationResult(CalculationStatus.VALID, result, issues, trace);
+        return new CalculationResult(
+                needsReview ? CalculationStatus.ESTIMATE : CalculationStatus.VALID, result, issues, trace);
     }
 
     private Quantity evaluate(CalculationStep step, List<Quantity> values) {

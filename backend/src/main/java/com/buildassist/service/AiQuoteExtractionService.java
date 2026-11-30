@@ -65,9 +65,31 @@ public class AiQuoteExtractionService {
                 - Cite customer facts with source_evidence copied exactly from the email or supplementary notes.
                   For numeric plan inputs, the cited text must contain the stated number.
                 - Each proposed line belongs inside its work item. Do not relate separate lists by name or quantity.
+                - Create one work item per distinct customer-requested work, not per descriptive attribute.
+                  Layers, dimensions, access conditions, surface condition, finish, and similar details describe
+                  that work; use them as calculation inputs or assumptions instead of separate work items.
                 - Do not infer extra preparatory work as an explicit customer request. If you suggest it, mark
                   explicitly_requested=false and source=AI_ASSUMPTION.
                 - A combined catalog item is one catalog proposal; MIRA decides its material/labor components.
+                - Match catalog items by their meaning and unit, not by a fixed trade or item name. Use the
+                  catalog parameters when available; when no parameter configuration is listed, propose a
+                  calculation plan using only the safe operations listed below and measurements supported by
+                  the customer text. Mark every inferred value as AI_ASSUMPTION so it can be reviewed.
+                - If a suitable catalog item exists but a required measurement is missing, still propose that
+                  catalog line with an incomplete calculation plan. Do not turn a missing measurement into an
+                  unmapped request merely because the quantity cannot yet be calculated.
+                - For each missing or AI-assumed calculation input that materially affects the quantity or price,
+                  add one clarification question per distinct parameter_id and unit in the work item, linked to
+                  a proposed line_ref and exact catalog parameter_id. If the same measurement is needed by
+                  multiple lines in that work item, ask for it only once.
+                  Address these questions to the contractor reviewing this draft, not to the customer. Ask for
+                  practical job information in plain Hungarian; do not expose internal parameter IDs or ask
+                  the contractor to resolve catalog, pricing, or company-setup problems.
+                - When context supports a useful approximate value, include it as an AI_ASSUMPTION input in the
+                  calculation plan and ask the contractor to confirm or correct it. Explain the basis briefly in
+                  the assumption/review text. Never present that estimate as a customer-provided fact.
+                - Give a useful provisional quantity when the supplied dimensions support one. Do not invent
+                  dimensions, work scope, coverage rates, or other unknown facts to make a plan calculable.
 
                 RESPONSE SHAPE:
                 {
@@ -111,7 +133,12 @@ public class AiQuoteExtractionService {
                       "assumptions": []
                     }],
                     "missing_parameters": [],
-                    "assumptions": []
+                    "assumptions": [],
+                    "clarification_questions": [{
+                      "line_ref": "the proposed line_ref",
+                      "parameter_id": "exact catalog parameter ID",
+                      "question": "A szakembernek szóló, rövid és konkrét kérdés"
+                    }]
                   }],
                   "unmapped_requests": [{
                     "work_ref": "unique short id not used above",
@@ -129,7 +156,13 @@ public class AiQuoteExtractionService {
                   a catalog ID. A work item with no match still belongs in work_items or unmapped_requests.
                 - Inputs use only CUSTOMER_EMAIL, CUSTOMER_SUPPLEMENT, or AI_ASSUMPTION as their source.
                   Use the exact parameter IDs listed for a catalog item; configured values are injected by MIRA.
-                - Steps use the listed CalculationOperation values and reference only inputs or earlier steps.
+                - A clarification question must reference a proposed line in the same work item and an input
+                  in that line's calculation plan. Do not create questions for unmapped catalog requests.
+                  If a missing required value is not otherwise represented in the plan, include it in
+                  missing_parameters and ask the contractor for it.
+                - Steps use the listed safe CalculationOperation values and reference only inputs or earlier steps.
+                  A catalog item with no configured operation list accepts any of these safe operations;
+                  a configured list restricts operations to that list.
                 - Set output_reference to the quantity required in the catalog item's unit. If purchase packaging
                   can be calculated from an actual configured package-size parameter, set the procurement output
                   references to the matching plan step(s); otherwise leave them null.
@@ -186,11 +219,13 @@ public class AiQuoteExtractionService {
             });
             String rounding = config.roundingPolicy() == null ? "none"
                     : config.roundingPolicy().scale() + "/" + config.roundingPolicy().mode();
+            String allowedOperations = config.allowedCalculations().isEmpty()
+                    ? "ALL_SAFE_OPERATIONS" : config.allowedCalculations().toString();
             entries.add(String.format(
                     "ID=%d | name=%s | unit=%s | type=%s | allowed=%s | parameters=%s "
                             + "| material_allowance_configured=%s | rounding=%s",
                     item.getId(), safeCatalogText(item.getName()), safeCatalogText(item.getUnit()),
-                    item.getItemType(), config.allowedCalculations(), parameterNames,
+                    item.getItemType(), allowedOperations, parameterNames,
                     config.materialAllowancePercent() != null
                             && config.materialAllowancePercent().signum() > 0,
                     rounding));

@@ -34,7 +34,7 @@ class DraftQuoteLineEditorTest {
                 new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
                 new CalculationParameter("thickness", new BigDecimal("0.15"), "m", "AI_ASSUMPTION", false));
         DraftQuoteSnapshot.QuoteLineSnapshot needsReview = editor.apply(line, parameters, false);
-        assertEquals(CalculationStatus.NEEDS_REVIEW, needsReview.calculationResult().status());
+        assertEquals(CalculationStatus.ESTIMATE, needsReview.calculationResult().status());
         DraftQuoteSnapshot.QuoteLineSnapshot edited = editor.apply(needsReview, List.of(
                 new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
                 new CalculationParameter("thickness", new BigDecimal("0.15"), "m", "AI_ASSUMPTION", true)
@@ -61,13 +61,37 @@ class DraftQuoteLineEditorTest {
         assertEquals(null, rejected.calculationPlan().inputs().get(1).value());
         assertEquals("USER_REJECTED_ASSUMPTION", rejected.calculationPlan().inputs().get(1).evidence());
 
-        DraftQuoteSnapshot.QuoteLineSnapshot withActualValue = editor.apply(rejected, List.of(
+        List<CalculationParameter> actualValue = List.of(
                 new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
                 new CalculationParameter("thickness", new BigDecimal("0.2"), "m",
-                        "USER_OVERRIDE", true, false)), false);
+                        "USER_OVERRIDE", true, false));
+        DraftQuoteSnapshot.QuoteLineSnapshot awaitingTextAssumptionReview =
+                editor.apply(rejected, actualValue, false);
+        DraftQuoteSnapshot.QuoteLineSnapshot withActualValue =
+                editor.apply(awaitingTextAssumptionReview, actualValue, true);
         assertEquals(CalculationStatus.VALID, withActualValue.calculationResult().status());
         assertEquals(0, new BigDecimal("9.0").compareTo(withActualValue.requiredQuantity().value()));
         assertEquals(InputSource.USER_OVERRIDE, withActualValue.calculationPlan().inputs().get(1).source());
+    }
+
+    @Test
+    void contractorCanExplicitlyConfirmAnEstimateUsingTheSameNumericValue() {
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+        DraftQuoteSnapshot.QuoteLineSnapshot estimated = editor.apply(missingThicknessLine(), List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.15"), "m",
+                        "AI_ASSUMPTION", false)), false);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot confirmed = editor.apply(estimated, List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.15"), "m",
+                        "USER_OVERRIDE", true)), true);
+
+        CalculationInput thickness = confirmed.calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("thickness")).findFirst().orElseThrow();
+        assertEquals(InputSource.USER_OVERRIDE, thickness.source());
+        assertEquals(true, thickness.approved());
+        assertEquals(CalculationStatus.VALID, confirmed.calculationResult().status());
     }
 
     private DraftQuoteSnapshot.QuoteLineSnapshot missingThicknessLine() {

@@ -6,7 +6,7 @@ export type QuoteProgressData = {
     lineItemCount: number;
     quoteReady: boolean;
     previewReady: boolean;
-    gmailDraftCreated: boolean;
+    quoteEmailSent: boolean;
 };
 
 type Props = {
@@ -14,7 +14,7 @@ type Props = {
 };
 
 type Step = {
-    id: "analysis" | "work" | "quote" | "preview" | "draft";
+    id: "analysis" | "work" | "quote" | "preview" | "send";
     label: string;
     targetId: string;
     done: boolean;
@@ -32,8 +32,8 @@ export function QuoteProgressBar({progress}: Props) {
             ? "work"
             : !progress.quoteReady
                 ? "quote"
-                : !progress.gmailDraftCreated
-                    ? "draft"
+                : !progress.quoteEmailSent
+                    ? "send"
                     : null;
     const steps: Step[] = [
         {
@@ -62,17 +62,17 @@ export function QuoteProgressBar({progress}: Props) {
             optional: true,
         },
         {
-            id: "draft",
-            label: "Gmail-piszkozat",
-            targetId: "gmail-draft-button",
-            done: progress.gmailDraftCreated,
+            id: "send",
+            label: "Ajánlat elküldése",
+            targetId: "quote-email-send-button",
+            done: progress.quoteEmailSent,
         },
     ];
     const requiredDoneCount = [
         progress.analysisComplete,
         workReviewComplete,
         progress.quoteReady,
-        progress.gmailDraftCreated,
+        progress.quoteEmailSent,
     ].filter(Boolean).length;
 
     const currentMessage = currentStep === "analysis"
@@ -87,9 +87,9 @@ export function QuoteProgressBar({progress}: Props) {
                 ? progress.lineItemCount === 0
                     ? "Adj hozzá legalább egy ajánlati sort."
                     : "Ellenőrizd a mennyiségeket, a számításokat és az adóbeállítást."
-                : currentStep === "draft"
-                    ? "Az ajánlat előkészítése kész. Létrehozhatod a Gmail-piszkozatot."
-                    : "A Gmail-piszkozat elkészült.";
+                : currentStep === "send"
+                    ? "Az ajánlat elkészült. E-mailben elküldheted az ügyfélnek."
+                    : "Az ajánlatot tartalmazó e-mail elküldve.";
 
     function scrollToStep(targetId: string) {
         const target = document.getElementById(targetId)

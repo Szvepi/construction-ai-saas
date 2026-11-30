@@ -120,13 +120,12 @@ class QuoteSetupValidationServiceTest {
     @Test
     void zeroPricedOrMalformedCatalogRowsDoNotMakeCatalogReady() {
         CatalogItem zeroPrice = catalogItem(USER_ID, "0", "db");
-        CatalogItem invalidUnit = catalogItem(USER_ID, "1250", "unknown");
         CatalogItem invalidConfig = catalogItem(USER_ID, "1250", "db");
         invalidConfig.setCalculationConfigJson("{not-json");
         CatalogItem blankName = catalogItem(USER_ID, "1250", "db");
         blankName.setName(" ");
         when(catalogItemRepository.findAllByUserId(USER_ID))
-                .thenReturn(List.of(zeroPrice, invalidUnit, invalidConfig, blankName));
+                .thenReturn(List.of(zeroPrice, invalidConfig, blankName));
 
         assertFalse(service.getStatus(USER_ID).catalogReady());
     }
@@ -145,6 +144,18 @@ class QuoteSetupValidationServiceTest {
                 .thenReturn(List.of(usable, zeroPrice, otherUsersItem));
 
         assertEquals(List.of(usable), service.requireReady(USER_ID));
+    }
+
+    @Test
+    void unsupportedUnitRemainsAvailableForAnalysisButCannotBeUsedForPricing() {
+        when(companyProfileRepository.findByUserId(USER_ID))
+                .thenReturn(Optional.of(completeProfile()));
+        CatalogItem unsupported = catalogItem(USER_ID, "1250", "bundle");
+        when(catalogItemRepository.findAllByUserId(USER_ID)).thenReturn(List.of(unsupported));
+
+        assertTrue(service.getStatus(USER_ID).quoteGenerationEnabled());
+        assertEquals(List.of(unsupported), service.requireReady(USER_ID));
+        assertFalse(service.isUsableCatalogItem(USER_ID, unsupported));
     }
 
     @Test

@@ -50,6 +50,19 @@ spring:
             user-info-authentication-method: header
             user-name-attribute: email
 
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SMTP_AUTH:true}
+          starttls:
+            enable: ${SMTP_STARTTLS_ENABLE:true}
+            required: ${SMTP_STARTTLS_REQUIRED:true}
+
 server:
   port: ${SERVER_PORT:8080}
 
@@ -97,6 +110,8 @@ app:
     history-quota-units: ${GMAIL_HISTORY_QUOTA_UNITS:2}
     profile-quota-units: ${GMAIL_PROFILE_QUOTA_UNITS:1}
     draft-create-quota-units: ${GMAIL_DRAFT_CREATE_QUOTA_UNITS:10}
+  quote-email:
+    from-address: ${QUOTE_EMAIL_FROM:noreply@mira.hu}
   openai:
     api-key: ${OPENAI_API_KEY:}
   email-classification:

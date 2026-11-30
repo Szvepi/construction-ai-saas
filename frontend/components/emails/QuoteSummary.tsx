@@ -6,6 +6,7 @@ type Props = {
     grossTotal: number | null;
     taxConfigurationValid: boolean;
     stale: boolean;
+    estimate: boolean;
 };
 
 function formatCurrency(value: number | null): string {
@@ -20,7 +21,8 @@ export function QuoteSummary({
                                  vatAmount,
                                  grossTotal,
                                  taxConfigurationValid,
-                                 stale
+                                 stale,
+                                 estimate
                              }: Props) {
     const invalidVatRate = vatRate == null
         || !Number.isFinite(vatRate)
@@ -33,8 +35,13 @@ export function QuoteSummary({
             className="min-w-[190px] rounded-xl border border-slate-200 bg-slate-50 p-3"
         >
             <h2 className="mb-2 text-sm font-semibold leading-5 text-slate-800">
-                Az ajánlat összege a jelenlegi tételek alapján
+                {estimate ? "Előzetes becslés a jelenlegi adatok alapján" : "Az ajánlat összege"}
             </h2>
+            {estimate && (
+                <p className="mb-1 text-xs font-medium text-amber-800">
+                    Ellenőrzés és jóváhagyás előtt; nem végleges ajánlati ár.
+                </p>
+            )}
             <p className="text-sm text-slate-700">Nettó: {formatCurrency(netTotal)}</p>
             {taxRegime === "VAT_REGISTERED" ? (
                 <>

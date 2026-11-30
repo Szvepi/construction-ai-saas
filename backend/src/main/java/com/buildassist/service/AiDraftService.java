@@ -8,17 +8,14 @@ import com.buildassist.dto.DraftDtos;
 import com.buildassist.model.*;
 import com.buildassist.repository.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.mail.internet.MimeMessage;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
-import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
-import java.net.URI;
+import java.time.Instant;
 import java.util.*;
 
 @Service
@@ -27,14 +24,11 @@ public class AiDraftService {
     private final EmailRepository emailRepository;
     private final CatalogItemRepository catalogItemRepository;
     private final CompanyProfileRepository companyProfileRepository;
-    private final GmailConnectionRepository gmailConnectionRepository;
     private final EmailDraftRepository emailDraftRepository;
-    private final TokenEncryptionService tokenEncryptionService;
     private final ObjectMapper objectMapper;
-    private final GmailApiClient gmailApiClient;
     private final SpringTemplateEngine templateEngine;
     private final QuotePdfService quotePdfService;
-    private final QuoteEmailMessageFactory quoteEmailMessageFactory;
+    private final QuoteEmailDeliveryService quoteEmailDeliveryService;
     private final QuoteCoverageService quoteCoverageService;
     private final AiQuoteExtractionService aiQuoteExtractionService;
     private final AiQuoteSnapshotBuilder snapshotBuilder;
@@ -47,31 +41,25 @@ public class AiDraftService {
             EmailRepository emailRepository,
             CatalogItemRepository catalogItemRepository,
             CompanyProfileRepository companyProfileRepository,
-            GmailConnectionRepository gmailConnectionRepository,
             EmailDraftRepository emailDraftRepository,
-            TokenEncryptionService tokenEncryptionService,
             ObjectMapper objectMapper,
             SpringTemplateEngine templateEngine,
             QuotePdfService quotePdfService,
-            QuoteEmailMessageFactory quoteEmailMessageFactory,
+            QuoteEmailDeliveryService quoteEmailDeliveryService,
             QuoteCoverageService quoteCoverageService,
             AiQuoteExtractionService aiQuoteExtractionService,
             AiQuoteSnapshotBuilder snapshotBuilder,
             DraftQuoteSnapshotService snapshotService,
             DraftQuotePricingService pricingService,
-            QuoteSetupValidationService quoteSetupValidationService,
-            GmailApiClient gmailApiClient) {
+            QuoteSetupValidationService quoteSetupValidationService) {
         this.emailRepository = emailRepository;
         this.catalogItemRepository = catalogItemRepository;
         this.companyProfileRepository = companyProfileRepository;
-        this.gmailConnectionRepository = gmailConnectionRepository;
         this.emailDraftRepository = emailDraftRepository;
-        this.tokenEncryptionService = tokenEncryptionService;
         this.objectMapper = objectMapper;
-        this.gmailApiClient = gmailApiClient;
         this.templateEngine = templateEngine;
         this.quotePdfService = quotePdfService;
-        this.quoteEmailMessageFactory = quoteEmailMessageFactory;
+        this.quoteEmailDeliveryService = quoteEmailDeliveryService;
         this.quoteCoverageService = quoteCoverageService;
         this.aiQuoteExtractionService = aiQuoteExtractionService;
         this.snapshotBuilder = snapshotBuilder;
@@ -86,7 +74,8 @@ public class AiDraftService {
         EmailDraft draft = emailDraftRepository.findById(analysis.draftId())
                 .orElseThrow(() -> new IllegalStateException("The generated quote draft was not persisted."));
         DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
-        if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
+        if (overallStatus(snapshot, draft) != CalculationStatus.VALID
+                || hasOpenClarifications(snapshot, draft)) {
             return toResponse(draft, userId);
         }
         CoverageResponse coverage = coverageFor(draft);
@@ -111,17 +100,21 @@ public class AiDraftService {
                 .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
         EmailDraft previousDraft = emailDraftRepository
                 .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
+        boolean previousDraftHasSnapshot = previousDraft != null
+                && previousDraft.getQuoteSnapshotJson() != null
+                && !previousDraft.getQuoteSnapshotJson().isBlank();
         String normalizedNotes = normalizeOptional(additionalNotes);
         var extraction = aiQuoteExtractionService.extract(email, catalogItems, normalizedNotes);
         AiQuoteSnapshotBuilder.BuildResult build = snapshotBuilder.build(
                 extraction, catalogItems, email.getBodyText(), normalizedNotes);
         DraftQuoteSnapshot snapshot = build.snapshot();
-        if (previousDraft != null) {
+        if (previousDraftHasSnapshot) {
             snapshot = preserveManualLines(snapshot, requiredSnapshot(previousDraft));
         }
         snapshot = snapshotService.seal(snapshot);
 
-        EmailDraft draft = new EmailDraft();
+        EmailDraft draft = previousDraft != null && !previousDraftHasSnapshot
+                ? previousDraft : new EmailDraft();
         draft.setEmail(email);
         draft.setDraftBody("");
         draft.setClientName(extraction.clientName());
@@ -158,6 +151,37 @@ public class AiDraftService {
                 taxSummary(snapshot, savedDraft, userId).grossTotal(),
                 taxSummary(snapshot, savedDraft, userId).configurationValid(),
                 savedDraft.getVersion());
+    }
+
+    @Transactional
+    public DraftDtos.AdditionalNotesResponse saveAdditionalNotes(
+            Long emailId, Long userId, String additionalNotes) {
+        Email email = emailRepository.findByIdAndGmailConnectionUserId(emailId, userId)
+                .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
+        EmailDraft existingDraft = emailDraftRepository
+                .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
+        if (existingDraft != null
+                && existingDraft.getQuoteSnapshotJson() != null
+                && !existingDraft.getQuoteSnapshotJson().isBlank()) {
+            throw new IllegalStateException("Save additional notes through the full quote draft.");
+        }
+
+        String normalizedNotes = normalizeOptional(additionalNotes);
+        if (normalizedNotes == null) {
+            if (existingDraft != null) {
+                emailDraftRepository.delete(existingDraft);
+            }
+            return new DraftDtos.AdditionalNotesResponse(null);
+        }
+
+        EmailDraft notesDraft = existingDraft == null ? new EmailDraft() : existingDraft;
+        notesDraft.setEmail(email);
+        notesDraft.setDraftBody("");
+        notesDraft.setAdditionalNotes(normalizedNotes);
+        notesDraft.setIncludeAdditionalNotes(true);
+        notesDraft.setStatus(EmailDraft.DraftStatus.DRAFT);
+        emailDraftRepository.save(notesDraft);
+        return new DraftDtos.AdditionalNotesResponse(normalizedNotes);
     }
 
     private DraftQuoteSnapshot preserveManualLines(
@@ -241,6 +265,143 @@ public class AiDraftService {
         EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
         requireExpectedVersion(draft, request.expectedVersion());
         applyDraftChanges(draft, request, userId);
+        emailDraftRepository.save(draft);
+        emailDraftRepository.flush();
+        return toResponse(draft, userId);
+    }
+
+    @Transactional
+    public DraftDtos.GenerateDraftResponse resolveClarifications(
+            Long draftId, DraftDtos.ResolveClarificationsRequest request, Long userId) {
+        if (request == null || request.answers().isEmpty()) {
+            throw new IllegalArgumentException("Legalább egy pontosító válasz megadása szükséges.");
+        }
+        EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
+        requireExpectedVersion(draft, request.expectedVersion());
+        DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
+        Map<String, DraftQuoteSnapshot.ClarificationSnapshot> questions = new HashMap<>();
+        Map<String, QuoteWorkSnapshot> questionWorks = new HashMap<>();
+        snapshot.workItems().forEach(work -> work.clarificationQuestions().forEach(question -> {
+            questions.put(question.clarificationId(), question);
+            questionWorks.put(question.clarificationId(), work);
+        }));
+        List<QuoteLineSnapshot> updatedLines = new ArrayList<>(snapshot.lineItems());
+        Map<String, DraftQuoteSnapshot.ClarificationStatus> statusOverrides = new HashMap<>();
+        Set<String> answeredIds = new HashSet<>();
+        Set<String> answeredTargets = new HashSet<>();
+
+        for (DraftDtos.ClarificationAnswer answer : request.answers()) {
+            if (answer == null || answer.clarificationId() == null || answer.action() == null
+                    || !answeredIds.add(answer.clarificationId())) {
+                throw new IllegalArgumentException("A pontosító válaszoknak egyedi azonosítót és műveletet kell tartalmazniuk.");
+            }
+            DraftQuoteSnapshot.ClarificationSnapshot question = questions.get(answer.clarificationId());
+            if (question == null) {
+                throw new IllegalArgumentException("A kiválasztott pontosító kérdés nem található.");
+            }
+            QuoteWorkSnapshot questionWork = questionWorks.get(question.clarificationId());
+            String targetKey = clarificationTargetKey(question.parameterId(), question.unit());
+            if (!answeredTargets.add(questionWork.workId() + "|" + targetKey)) {
+                throw new IllegalArgumentException("Ugyanahhoz a munkához egy paraméterre csak egy válasz adható meg.");
+            }
+            if (question.status() == DraftQuoteSnapshot.ClarificationStatus.ANSWERED) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "A pontosító kérdés már meg lett válaszolva.");
+            }
+            List<DraftQuoteSnapshot.ClarificationSnapshot> relatedQuestions =
+                    questionWork.clarificationQuestions().stream()
+                            .filter(candidate -> sameClarificationTarget(candidate, question))
+                            .toList();
+            if (answer.action() == DraftDtos.ClarificationAction.SITE_VISIT_REQUIRED) {
+                if (answer.value() != null) {
+                    throw new IllegalArgumentException("Helyszíni felmérés jelölésekor nem adható meg érték.");
+                }
+                relatedQuestions.forEach(related -> statusOverrides.put(
+                        related.clarificationId(),
+                        DraftQuoteSnapshot.ClarificationStatus.SITE_VISIT_REQUIRED));
+                continue;
+            }
+
+            List<QuoteLineSnapshot> targetLines = updatedLines.stream()
+                    .filter(item -> Objects.equals(item.workId(), questionWork.workId()))
+                    .filter(item -> item.calculationPlan() != null
+                            && item.calculationPlan().inputs().stream()
+                            .anyMatch(input -> sameClarificationInput(input, question)))
+                    .toList();
+            if (targetLines.isEmpty()) {
+                throw new IllegalStateException("A pontosító kérdéshez tartozó számítási sor nem található.");
+            }
+            List<CalculationInput> targetInputs = targetLines.stream()
+                    .map(line -> line.calculationPlan().inputs().stream()
+                            .filter(input -> sameClarificationInput(input, question))
+                            .findFirst().orElseThrow())
+                    .toList();
+            BigDecimal value;
+            String source;
+            boolean approveAssumptions = answer.action() == DraftDtos.ClarificationAction.ACCEPT_ESTIMATE;
+            if (approveAssumptions) {
+                List<CalculationInput> unresolvedEstimates = targetInputs.stream()
+                        .filter(input -> input.value() == null
+                                || (input.source() == InputSource.AI_ASSUMPTION && !input.approved()))
+                        .toList();
+                boolean canApproveOnlyThisEstimate = targetLines.stream().allMatch(line ->
+                        line.assumptions().isEmpty()
+                                && line.calculationPlan().inputs().stream().filter(input ->
+                                input.source() == InputSource.AI_ASSUMPTION && !input.approved())
+                                .count() == 1);
+                if (answer.value() != null || unresolvedEstimates.isEmpty()
+                        || unresolvedEstimates.stream().anyMatch(input ->
+                        input.source() != InputSource.AI_ASSUMPTION || input.value() == null)
+                        || unresolvedEstimates.stream().map(CalculationInput::value).distinct().count() != 1
+                        || !canApproveOnlyThisEstimate) {
+                    throw new IllegalArgumentException(
+                            "Az AI-becslés külön elfogadása csak akkor lehetséges, ha minden érintett soron kizárólag ez az azonos becslés igényel jóváhagyást.");
+                }
+                value = unresolvedEstimates.getFirst().value();
+                source = InputSource.AI_ASSUMPTION.name();
+            } else if (answer.action() == DraftDtos.ClarificationAction.PROVIDE_VALUE) {
+                if (answer.value() == null || answer.value().signum() < 0) {
+                    throw new IllegalArgumentException("Nem negatív pontosító értéket kell megadni.");
+                }
+                QuantityUnit.fromCode(question.unit());
+                value = answer.value();
+                source = InputSource.USER_OVERRIDE.name();
+            } else {
+                throw new IllegalArgumentException("Érvénytelen pontosító művelet.");
+            }
+
+            for (QuoteLineSnapshot line : targetLines) {
+                List<CalculationParameter> parameters = line.calculationPlan().inputs().stream()
+                        .map(input -> new CalculationParameter(
+                                input.id(),
+                                sameClarificationInput(input, question)
+                                        && (!approveAssumptions || input.value() == null || !input.approved())
+                                        ? value : input.value(),
+                                input.unit(),
+                                sameClarificationInput(input, question)
+                                        && (!approveAssumptions || input.value() == null || !input.approved())
+                                        ? source : input.source().name(),
+                                input.approved(),
+                                "USER_REJECTED_ASSUMPTION".equals(input.evidence())))
+                        .toList();
+                QuoteLineSnapshot editedLine = lineEditor.apply(line, parameters, approveAssumptions);
+                int lineIndex = updatedLines.indexOf(line);
+                updatedLines.set(lineIndex, editedLine);
+            }
+            relatedQuestions.forEach(related -> statusOverrides.put(
+                    related.clarificationId(), DraftQuoteSnapshot.ClarificationStatus.ANSWERED));
+        }
+
+        List<QuoteWorkSnapshot> updatedWorks = updateClarificationStatuses(
+                snapshot.workItems(), updatedLines, statusOverrides);
+        DraftQuoteSnapshot updatedSnapshot = pricingService.reprice(new DraftQuoteSnapshot(
+                snapshot.schemaVersion(), null, updatedWorks, updatedLines)).snapshot();
+        snapshotService.save(draft, updatedSnapshot);
+        draft.setDraftBody("");
+        if (draft.getStatus() != EmailDraft.DraftStatus.SENT) {
+            draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
+        }
         emailDraftRepository.save(draft);
         emailDraftRepository.flush();
         return toResponse(draft, userId);
@@ -445,6 +606,7 @@ public class AiDraftService {
 
         String lineId = new com.buildassist.calculation.QuoteIdGenerator().newLineItemId();
         Quantity required = result.status() == CalculationStatus.VALID
+                || result.status() == CalculationStatus.ESTIMATE
                 ? result.quantity().convertTo(QuantityUnit.fromCode(catalog.getUnit())) : null;
         List<ChargeComponent> components = switch (catalog.getItemType()) {
             case MATERIAL -> List.of(ChargeComponent.MATERIAL);
@@ -746,7 +908,7 @@ public class AiDraftService {
 
     private Set<CalculationOperation> allowed(CatalogCalculationConfig config) {
         return config.allowedCalculations().isEmpty()
-                ? Set.of(CalculationOperation.DIRECT) : config.allowedCalculations();
+                ? Set.of(CalculationOperation.values()) : config.allowedCalculations();
     }
 
     private boolean compatible(Quantity quantity, String unit) {
@@ -764,18 +926,7 @@ public class AiDraftService {
     }
 
     private String mappingParameterLabel(String id) {
-        return switch (id.toLowerCase(Locale.ROOT)) {
-            case "area", "surface", "surfacearea" -> "Terület";
-            case "thickness", "layerthickness" -> "Rétegvastagság";
-            case "allowance", "materialallowance", "miraallowancepercent" -> "Ráhagyás";
-            case "coats", "layers" -> "Rétegszám";
-            case "coverage", "coveragerate" -> "Fedőképesség";
-            case "length", "cablelength" -> "Hosszúság";
-            case "width" -> "Szélesség";
-            case "height" -> "Magasság";
-            case "count", "quantity", "mappingquantity" -> "Mennyiség";
-            default -> "Kiegészítő méret vagy mennyiség";
-        };
+        return CalculationParameterLabels.displayLabel(id);
     }
 
     private String mappingDisplayUnit(String id, String unit) {
@@ -844,7 +995,7 @@ public class AiDraftService {
                         request.unit(), item.settlementMode(), item.recognitionStatus(),
                         item.suggestedCatalogItemId(), item.sourceEvidence(), item.explanation(),
                         item.explicitlyRequested(), item.assumptions(), item.missingParameters(),
-                        item.unmappedLines())
+                        item.unmappedLines(), item.clarificationQuestions())
                         : item).toList();
         persistSnapshotEdit(draft, snapshot, works, lines);
         emailDraftRepository.flush();
@@ -868,15 +1019,25 @@ public class AiDraftService {
                         && lines.stream().noneMatch(remaining -> remaining.workId().equals(work.workId())));
         if (syntheticWork) {
             works = works.stream().filter(work -> !work.workId().equals(line.workId())).toList();
-        } else if (lines.stream().noneMatch(remaining -> remaining.workId().equals(line.workId()))) {
-            works = works.stream().map(work -> work.workId().equals(line.workId())
-                    ? new QuoteWorkSnapshot(work.workId(), work.originalRequest(), work.source(),
-                    work.customerRequestedQuantity(), work.customerRequestedUnit(),
-                    work.settlementMode(), WorkRecognitionStatus.UNMAPPED,
-                    work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
-                    work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
-                    work.unmappedLines())
-                    : work).toList();
+        } else {
+            works = works.stream().map(work -> {
+                if (!work.workId().equals(line.workId())) {
+                    return work;
+                }
+                List<DraftQuoteSnapshot.ClarificationSnapshot> questions =
+                        work.clarificationQuestions().stream()
+                                .filter(question -> !Objects.equals(question.lineItemId(), lineItemId))
+                                .toList();
+                WorkRecognitionStatus status = lines.stream()
+                        .noneMatch(remaining -> remaining.workId().equals(line.workId()))
+                        ? WorkRecognitionStatus.UNMAPPED : work.recognitionStatus();
+                return new QuoteWorkSnapshot(work.workId(), work.originalRequest(), work.source(),
+                        work.customerRequestedQuantity(), work.customerRequestedUnit(),
+                        work.settlementMode(), status,
+                        work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
+                        work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
+                        work.unmappedLines(), questions);
+            }).toList();
         }
         persistSnapshotEdit(draft, snapshot, works, lines);
         List<CoverageDecision> decisions = quoteCoverageService.readDecisions(draft.getCoverageDecisionsJson());
@@ -1005,7 +1166,7 @@ public class AiDraftService {
     public DraftDtos.GenerateDraftResponse finalizeDraft(
             Long draftId, DraftDtos.FinalizeDraftRequest request, Long userId) {
         EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
-        if (draft.getStatus() == EmailDraft.DraftStatus.READY) {
+        if (draft.getStatus() == EmailDraft.DraftStatus.SENT) {
             return toResponse(draft, userId);
         }
         if (request != null) {
@@ -1033,7 +1194,7 @@ public class AiDraftService {
                 || !Boolean.TRUE.equals(request.confirmIncomplete())
                 || !Objects.equals(request.confirmedFingerprint(), coverage.quoteFingerprint()))) {
             throw new IllegalArgumentException(
-                    "Az ajánlat figyelmeztetéseket tartalmaz; a Gmail-piszkozat véglegesítése szükséges.");
+                    "Az ajánlat figyelmeztetéseket tartalmaz Az e-mailes küldéshez ezek megerősítése szükséges.");
         }
 
         String body = renderDraftHtml(draftId, snapshot, draft, userId);
@@ -1041,13 +1202,14 @@ public class AiDraftService {
         try {
             CompanyProfile profile = companyProfileRepository.findByUserId(userId).orElse(null);
             byte[] pdf = quotePdfService.render(body);
-            saveDraftToGmail(draft.getEmail(), pdf, "arajanlat-" + draftId + ".pdf",
-                    draft.getClientName(), profile, userId);
+            quoteEmailDeliveryService.sendQuote(
+                    draft.getEmail(), pdf, "arajanlat-" + draftId + ".pdf", draft.getClientName(), profile);
         } catch (Exception exception) {
-            throw new IllegalStateException("Failed to create Gmail draft with PDF quote.", exception);
+            throw new IllegalStateException("Failed to send quote email with PDF attachment.", exception);
         }
 
-        draft.setStatus(EmailDraft.DraftStatus.READY);
+        draft.setStatus(EmailDraft.DraftStatus.SENT);
+        draft.setSentAt(Instant.now());
         emailDraftRepository.save(draft);
         emailDraftRepository.flush();
         return toResponse(draft, userId);
@@ -1259,9 +1421,82 @@ public class AiDraftService {
                     : editedLine);
             changed |= lineChanged;
         }
-        return changed
-                ? new DraftQuoteSnapshot(snapshot.schemaVersion(), null, snapshot.workItems(), updatedLines)
-                : snapshot;
+        if (!changed) {
+            return snapshot;
+        }
+        List<QuoteWorkSnapshot> updatedWorks = updateClarificationStatuses(
+                snapshot.workItems(), updatedLines, Map.of());
+        return new DraftQuoteSnapshot(snapshot.schemaVersion(), null, updatedWorks, updatedLines);
+    }
+
+    private List<QuoteWorkSnapshot> updateClarificationStatuses(
+            List<QuoteWorkSnapshot> works,
+            List<QuoteLineSnapshot> lines,
+            Map<String, DraftQuoteSnapshot.ClarificationStatus> statusOverrides) {
+        Map<String, QuoteLineSnapshot> linesById = new HashMap<>();
+        lines.forEach(line -> linesById.put(line.lineItemId(), line));
+        return works.stream().map(work -> {
+            List<DraftQuoteSnapshot.ClarificationSnapshot> questions =
+                    work.clarificationQuestions().stream().map(question -> {
+                        DraftQuoteSnapshot.ClarificationStatus status =
+                                statusOverrides.get(question.clarificationId());
+                        if (status == null) {
+                            QuoteLineSnapshot line = linesById.get(question.lineItemId());
+                            boolean resolved = line != null && line.calculationPlan() != null
+                                    && line.calculationPlan().inputs().stream()
+                                    .filter(input -> Objects.equals(input.id(), question.parameterId()))
+                                    .anyMatch(input -> input.value() != null && input.approved()
+                                            && (input.source() != InputSource.AI_ASSUMPTION
+                                            || line.assumptionsApproved()));
+                            if (resolved) {
+                                status = DraftQuoteSnapshot.ClarificationStatus.ANSWERED;
+                            } else if (question.status()
+                                    == DraftQuoteSnapshot.ClarificationStatus.ANSWERED) {
+                                status = DraftQuoteSnapshot.ClarificationStatus.OPEN;
+                            }
+                        }
+                        return status == null || status == question.status()
+                                ? question
+                                : new DraftQuoteSnapshot.ClarificationSnapshot(
+                                        question.clarificationId(), question.lineItemId(),
+                                        question.parameterId(), question.unit(), question.question(), status);
+                    }).toList();
+            return questions.equals(work.clarificationQuestions())
+                    ? work
+                    : new QuoteWorkSnapshot(
+                            work.workId(), work.originalRequest(), work.source(),
+                            work.customerRequestedQuantity(), work.customerRequestedUnit(),
+                            work.settlementMode(), work.recognitionStatus(),
+                            work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
+                            work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
+                            work.unmappedLines(), questions);
+        }).toList();
+    }
+
+    private boolean sameClarificationTarget(
+            DraftQuoteSnapshot.ClarificationSnapshot left,
+            DraftQuoteSnapshot.ClarificationSnapshot right) {
+        return Objects.equals(left.parameterId(), right.parameterId())
+                && QuantityUnit.fromCode(left.unit()) == QuantityUnit.fromCode(right.unit());
+    }
+
+    private boolean sameClarificationInput(
+            CalculationInput input, DraftQuoteSnapshot.ClarificationSnapshot question) {
+        return Objects.equals(input.id(), question.parameterId())
+                && QuantityUnit.fromCode(input.unit()) == QuantityUnit.fromCode(question.unit());
+    }
+
+    private String clarificationTargetKey(String parameterId, String unit) {
+        return parameterId + "|" + QuantityUnit.fromCode(unit).name();
+    }
+
+    private boolean hasOpenClarifications(DraftQuoteSnapshot snapshot, EmailDraft draft) {
+        Set<String> excludedWorks = excludedWorkIds(draft);
+        return snapshot.workItems().stream()
+                .filter(work -> !excludedWorks.contains(work.workId()))
+                .flatMap(work -> work.clarificationQuestions().stream())
+                .anyMatch(question -> question.status()
+                        != DraftQuoteSnapshot.ClarificationStatus.ANSWERED);
     }
 
     private QuoteLineSnapshot copyWithEdits(
@@ -1308,7 +1543,7 @@ public class AiDraftService {
                 coverage.workItems(),
                 coverage.warnings(),
                 coverage.analysisFresh(),
-                draft.getStatus() == EmailDraft.DraftStatus.READY,
+                draft.getStatus() == EmailDraft.DraftStatus.SENT,
                 snapshot,
                 status,
                 netQuotePrice(snapshot, draft),
@@ -1425,7 +1660,8 @@ public class AiDraftService {
             return CalculationStatus.NEEDS_INPUT;
         }
         if (lines.stream().anyMatch(line ->
-                line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW)) {
+                line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW
+                        || line.calculationResult().status() == CalculationStatus.ESTIMATE)) {
             return CalculationStatus.NEEDS_REVIEW;
         }
         if (snapshot.workItems().stream()
@@ -1442,18 +1678,37 @@ public class AiDraftService {
     }
 
     private BigDecimal netQuotePrice(DraftQuoteSnapshot snapshot, EmailDraft draft) {
-        if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
+        Set<String> excluded = new HashSet<>(excludedWorkIds(draft));
+        List<QuoteLineSnapshot> includedLines = snapshot.lineItems().stream()
+                .filter(line -> !excluded.contains(line.workId()))
+                .toList();
+        boolean completeEstimate = !includedLines.isEmpty()
+                && includedLines.stream().anyMatch(QuoteLineSnapshot::chargeable)
+                && snapshot.workItems().stream()
+                .filter(work -> !excluded.contains(work.workId()))
+                .allMatch(work -> work.recognitionStatus() == WorkRecognitionStatus.MAPPED)
+                && includedLines.stream().allMatch(line ->
+                line.calculationResult().status() == CalculationStatus.VALID
+                        || line.calculationResult().status() == CalculationStatus.ESTIMATE)
+                && includedLines.stream().filter(QuoteLineSnapshot::chargeable)
+                .allMatch(line -> line.netLineTotal() != null
+                        && (line.calculationResult().status() == CalculationStatus.VALID
+                        || line.calculationResult().status() == CalculationStatus.ESTIMATE));
+        if (overallStatus(snapshot, draft) != CalculationStatus.VALID && !completeEstimate) {
             return null;
         }
-        Set<String> excluded = new HashSet<>(excludedWorkIds(draft));
-        return snapshot.lineItems().stream()
-                .filter(line -> !excluded.contains(line.workId()))
+        return includedLines.stream()
                 .filter(QuoteLineSnapshot::chargeable)
                 .map(QuoteLineSnapshot::netLineTotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private void ensurePreviewable(DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
+        if (hasOpenClarifications(snapshot, draft)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "A még nyitott pontosító kérdések vagy szükséges helyszíni felmérések lezárása előtt az ajánlat nem véglegesíthető.");
+        }
         if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
             for (QuoteLineSnapshot line : snapshot.lineItems()) {
                 if (excludedWorkIds(draft).contains(line.workId())) {
@@ -1461,7 +1716,7 @@ public class AiDraftService {
                 }
                 if (line.calculationResult().status() == CalculationStatus.INVALID) {
                     throw new IllegalArgumentException(
-                            "Érvénytelen mennyiségi kalkulációjú sor nem kerülhet PDF-be vagy Gmail-piszkozatba.");
+                            "Érvénytelen mennyiségi kalkulációjú sor nem kerülhet PDF-be vagy elküldött ajánlatba.");
                 }
                 if (line.calculationResult().status() == CalculationStatus.NEEDS_INPUT) {
                     throw new IllegalArgumentException(
@@ -1471,9 +1726,13 @@ public class AiDraftService {
                     throw new IllegalArgumentException(
                             "Ellenőrizetlen AI-feltételezés mellett nem készíthető végleges ajánlat.");
                 }
+                if (line.calculationResult().status() == CalculationStatus.ESTIMATE) {
+                    throw new IllegalArgumentException(
+                            "Az előzetes becslés ellenőrzése és jóváhagyása szükséges a véglegesítéshez.");
+                }
             }
             throw new IllegalArgumentException(
-                    "Az ajánlat hiányos vagy ellenőrzést igényel; a PDF és a Gmail-piszkozat nem készíthető el.");
+                    "Az ajánlat hiányos vagy ellenőrzést igényel. A PDF és az e-mail nem készíthető el.");
         }
         CoverageResponse coverage = coverageFor(draft, snapshot);
         if (!quoteCoverageService.duplicateChargeWorkIds(
@@ -1718,40 +1977,4 @@ public class AiDraftService {
         }
     }
 
-    private void saveDraftToGmail(
-            Email email,
-            byte[] pdf,
-            String filename,
-            String clientName,
-            CompanyProfile profile,
-            Long userId) throws Exception {
-        GmailConnection gmailConnection = gmailConnectionRepository.findByUserId(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Gmail connection not found for user"));
-        String accessToken = tokenEncryptionService.decrypt(gmailConnection.getAccessTokenEncrypted());
-        MimeMessage mimeMessage = quoteEmailMessageFactory.create(
-                gmailConnection.getGmailAddress(),
-                email.getFromAddress(),
-                "Re: " + (email.getSubject() == null ? "(no subject)" : email.getSubject()),
-                pdf,
-                filename,
-                clientName,
-                profile);
-
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        mimeMessage.writeTo(buffer);
-        String encodedMessage = Base64.getUrlEncoder().encodeToString(buffer.toByteArray());
-        String payload = objectMapper.writeValueAsString(Map.of(
-                "message", Map.of("raw", encodedMessage)));
-        var response = gmailApiClient.post(
-                gmailConnection.getId(),
-                accessToken,
-                URI.create("https://www.googleapis.com/gmail/v1/users/me/drafts"),
-                payload,
-                GmailApiOperation.DRAFTS_CREATE,
-                1);
-        JsonNode responseJson = objectMapper.readTree(response.getBody());
-        if (responseJson.path("id").asText().isBlank()) {
-            throw new IllegalStateException("Gmail did not return a draft identifier.");
-        }
-    }
 }

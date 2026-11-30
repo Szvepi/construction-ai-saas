@@ -100,6 +100,7 @@ public final class AiQuoteSnapshotBuilder {
             }
             WorkBuild work = createWork(proposal, emailBody, additionalNotes, warnings);
             workBuilds.add(work);
+            Map<String, LineBuild> mappedLineBuilds = new LinkedHashMap<>();
             for (AiQuoteDtos.LineProposal lineProposal : proposal.proposedLines()) {
                 requireSafeId(lineProposal.lineRef(), "line_ref");
                 if (!lineRefs.add(lineProposal.lineRef())) {
@@ -123,6 +124,19 @@ public final class AiQuoteSnapshotBuilder {
                     }
                     continue;
                 }
+                CatalogItem catalogItem = catalogById.get(lineProposal.catalogItemId());
+                if (!hasSupportedUnit(catalogItem.getUnit())) {
+                    work.unmappedLineCount++;
+                    work.unmappedLines.add(new DraftQuoteSnapshot.UnmappedLineSnapshot(
+                            new com.buildassist.calculation.QuoteIdGenerator().newLineItemId(),
+                            safeText(lineProposal.explanation()),
+                            "A javasolt katalógustétel mértékegysége jelenleg nem használható a mennyiségi "
+                                    + "számításhoz. Ellenőrizd vagy módosítsd a katalógustétel mértékegységét.",
+                            boundedStrings(lineProposal.assumptions(), 16),
+                            retainUnmappedPlan(lineProposal.calculationPlan(), emailBody, additionalNotes)));
+                    warnings.add("Egy katalógustétel nem kapott árat, mert a mértékegysége nem támogatott.");
+                    continue;
+                }
                 work.mappedLineCount++;
                 if (!work.multipleCatalogItems) {
                     if (work.suggestedCatalogItemId == null) {
@@ -132,12 +146,13 @@ public final class AiQuoteSnapshotBuilder {
                         work.multipleCatalogItems = true;
                     }
                 }
-                CatalogItem catalogItem = catalogById.get(lineProposal.catalogItemId());
                 CatalogCalculationConfig config = configById.get(lineProposal.catalogItemId());
                 LineBuild line = buildLine(
                         work, lineProposal, catalogItem, config, proposal.missingParameters(),
                         emailBody, additionalNotes);
+                mappedLineBuilds.put(lineProposal.lineRef(), line);
             }
+            addClarificationQuestions(proposal, work, mappedLineBuilds, warnings);
         }
 
         for (AiQuoteDtos.UnmappedRequest proposal : extraction.unmappedRequests()) {
@@ -170,6 +185,127 @@ public final class AiQuoteSnapshotBuilder {
         return calculateAndBuild(workBuilds, warnings);
     }
 
+    private void addClarificationQuestions(
+            AiQuoteDtos.WorkProposal proposal,
+            WorkBuild work,
+            Map<String, LineBuild> mappedLines,
+            List<String> warnings) {
+        Map<String, AiQuoteDtos.ClarificationQuestionProposal> proposedByTarget = new LinkedHashMap<>();
+        for (AiQuoteDtos.ClarificationQuestionProposal question : proposal.clarificationQuestions()) {
+            if (question == null || question.lineRef() == null || question.parameterId() == null
+                    || !SAFE_ID.matcher(question.parameterId()).matches()) {
+                warnings.add("Egy AI-pontosító kérdés hiányos vagy érvénytelen azonosító miatt nem használható.");
+                continue;
+            }
+            LineBuild line = mappedLines.get(question.lineRef());
+            if (line == null || line.snapshot().calculationPlan() == null) {
+                warnings.add("Egy AI-pontosító kérdés nem kapcsolható beárazható katalógussorhoz.");
+                continue;
+            }
+            CalculationInput input = line.snapshot().calculationPlan().inputs().stream()
+                    .filter(candidate -> question.parameterId().equals(candidate.id()))
+                    .findFirst().orElse(null);
+            if (input == null || (input.value() != null
+                    && input.source() != InputSource.AI_ASSUMPTION)) {
+                warnings.add("Egy AI-pontosító kérdés nem kapcsolható hiányzó számítási bemenethez.");
+                continue;
+            }
+            String text = safeText(question.question());
+            if (text == null) {
+                warnings.add("Egy AI-pontosító kérdés szövege hiányzik.");
+                continue;
+            }
+            if (containsTechnicalParameterId(text, input.id())) {
+                text = CalculationParameterLabels.clarificationQuestion(input.id(), input.unit());
+            }
+            String target = clarificationTarget(input.id(), input.unit());
+            proposedByTarget.putIfAbsent(target, new AiQuoteDtos.ClarificationQuestionProposal(
+                    question.lineRef(), question.parameterId(), text));
+        }
+
+        Set<String> addedTargets = new HashSet<>();
+        for (Map.Entry<String, AiQuoteDtos.ClarificationQuestionProposal> entry : proposedByTarget.entrySet()) {
+            AiQuoteDtos.ClarificationQuestionProposal question = entry.getValue();
+            LineBuild line = mappedLines.get(question.lineRef());
+            CalculationInput input = inputFor(line, question.parameterId());
+            addClarification(work, line, input, question.question());
+            addedTargets.add(entry.getKey());
+        }
+
+        for (Map.Entry<String, LineBuild> entry : mappedLines.entrySet()) {
+            LineBuild line = entry.getValue();
+            if (line.snapshot().calculationPlan() == null) {
+                continue;
+            }
+            for (CalculationInput input : line.snapshot().calculationPlan().inputs()) {
+                boolean configuredRequired = line.snapshot().catalogItem().calculationConfig() != null
+                        && line.snapshot().catalogItem().calculationConfig().parameterConstraints()
+                        .containsKey(input.id())
+                        && line.snapshot().catalogItem().calculationConfig().parameterConstraints()
+                        .get(input.id()).required();
+                boolean missingRequired = input.value() == null
+                        && (configuredRequired || input.source() == InputSource.AI_ASSUMPTION
+                        || proposal.missingParameters().stream().filter(Objects::nonNull)
+                        .anyMatch(missing -> Objects.equals(input.id(), missing.id())));
+                boolean unapprovedEstimate = input.source() == InputSource.AI_ASSUMPTION
+                        && input.value() != null && !input.approved();
+                if (!missingRequired && !unapprovedEstimate) {
+                    continue;
+                }
+                String target = clarificationTarget(input.id(), input.unit());
+                if (addedTargets.contains(target)) {
+                    continue;
+                }
+                String reason = proposal.missingParameters().stream()
+                        .filter(Objects::nonNull)
+                        .filter(missing -> input.id().equals(missing.id()))
+                        .map(AiQuoteDtos.MissingParameter::reason)
+                        .filter(Objects::nonNull)
+                        .map(this::safeText)
+                        .filter(Objects::nonNull)
+                        .findFirst().orElse(null);
+                String fallbackQuestion = reason == null
+                        ? CalculationParameterLabels.clarificationQuestion(input.id(), input.unit())
+                        : "Kérlek pontosítsd: " + reason;
+                addClarification(work, line, input, fallbackQuestion);
+                addedTargets.add(target);
+            }
+        }
+    }
+
+    private CalculationInput inputFor(LineBuild line, String parameterId) {
+        return line.snapshot().calculationPlan().inputs().stream()
+                .filter(input -> parameterId.equals(input.id()))
+                .findFirst().orElseThrow();
+    }
+
+    private void addClarification(
+            WorkBuild work, LineBuild line, CalculationInput input, String question) {
+        work.clarificationQuestions.add(new DraftQuoteSnapshot.ClarificationSnapshot(
+                "clarification-" + UUID.randomUUID(),
+                line.snapshot().lineItemId(),
+                input.id(),
+                input.unit(),
+                safeText(question),
+                DraftQuoteSnapshot.ClarificationStatus.OPEN));
+    }
+
+    private String clarificationTarget(String parameterId, String unit) {
+        String normalizedUnit;
+        try {
+            normalizedUnit = QuantityUnit.fromCode(unit).name();
+        } catch (IllegalArgumentException exception) {
+            normalizedUnit = unit == null ? "" : unit.trim().toLowerCase(Locale.ROOT);
+        }
+        return parameterId + "|" + normalizedUnit;
+    }
+
+    private boolean containsTechnicalParameterId(String text, String parameterId) {
+        String normalizedText = text.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        String normalizedId = parameterId.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        return !normalizedId.isEmpty() && normalizedText.contains(normalizedId);
+    }
+
     private BuildResult calculateAndBuild(List<WorkBuild> workBuilds, List<String> warnings) {
         List<WorkItem> domainWorks = new ArrayList<>();
         List<MaterialRequirement> materialRequirements = new ArrayList<>();
@@ -195,12 +331,13 @@ public final class AiQuoteSnapshotBuilder {
                     work.explicitlyRequested,
                     work.assumptions,
                     work.missingParameters,
-                    work.unmappedLines));
+                    work.unmappedLines,
+                    work.clarificationQuestions));
             domainWorks.add(new WorkItem(
                     work.workId, work.description, work.requestedQuantity, work.settlementMode));
             for (LineBuild line : work.lineBuilds) {
                 lineSnapshots.add(line.snapshot());
-                if (line.calculation().status() != CalculationStatus.VALID) {
+                if (!hasCalculatedQuantity(line.calculation().status())) {
                     continue;
                 }
                 materialRequirements.addAll(line.materialRequirements());
@@ -217,7 +354,7 @@ public final class AiQuoteSnapshotBuilder {
         Map<String, NetMoney> lineTotals = pricing.netLineTotals();
         List<DraftQuoteSnapshot.QuoteLineSnapshot> pricedLineSnapshots = lineSnapshots.stream()
                 .map(line -> {
-                    if (line.calculationResult().status() != CalculationStatus.VALID) {
+                    if (!hasCalculatedQuantity(line.calculationResult().status())) {
                         return line;
                     }
                     if (!line.chargeable()) {
@@ -236,7 +373,17 @@ public final class AiQuoteSnapshotBuilder {
                         || work.recognitionStatus() == WorkRecognitionStatus.PARTIALLY_MAPPED)
                 .map(DraftQuoteSnapshot.QuoteWorkSnapshot::originalRequest)
                 .toList();
-        BigDecimal netQuotePrice = status == CalculationStatus.VALID && pricing.netQuotePrice() != null
+        boolean completeEstimate = !snapshot.lineItems().isEmpty()
+                && snapshot.lineItems().stream().anyMatch(DraftQuoteSnapshot.QuoteLineSnapshot::chargeable)
+                && snapshot.workItems().stream()
+                .allMatch(work -> work.recognitionStatus() == WorkRecognitionStatus.MAPPED)
+                && snapshot.lineItems().stream()
+                .allMatch(line -> hasCalculatedQuantity(line.calculationResult().status()))
+                && snapshot.lineItems().stream().filter(DraftQuoteSnapshot.QuoteLineSnapshot::chargeable)
+                .allMatch(line -> line.netLineTotal() != null
+                        && hasCalculatedQuantity(line.calculationResult().status()));
+        BigDecimal netQuotePrice = (status == CalculationStatus.VALID || completeEstimate)
+                && pricing.netQuotePrice() != null
                 ? pricing.netQuotePrice().huf() : null;
         return new BuildResult(snapshot, boundedStrings(warnings, MAX_WARNINGS), unmapped,
                 status, netQuotePrice, pricing);
@@ -299,12 +446,12 @@ public final class AiQuoteSnapshotBuilder {
             }
         }
 
-        if (calculation.status() == CalculationStatus.VALID) {
+        if (hasCalculatedQuantity(calculation.status())) {
             try {
                 QuantityUnit catalogUnit = QuantityUnit.fromCode(catalogItem.getUnit());
                 Quantity required = calculation.quantity().convertTo(catalogUnit);
                 calculation = new CalculationResult(
-                        CalculationStatus.VALID, required, calculation.issues(), calculation.trace());
+                        calculation.status(), required, calculation.issues(), calculation.trace());
             } catch (IllegalArgumentException exception) {
                 calculation = invalidResult("CATALOG_UNIT_MISMATCH",
                         "A számított mennyiség mértékegysége nem kompatibilis a katalógustétellel.",
@@ -312,7 +459,7 @@ public final class AiQuoteSnapshotBuilder {
             }
         }
 
-        Quantity requiredQuantity = calculation.status() == CalculationStatus.VALID
+        Quantity requiredQuantity = hasCalculatedQuantity(calculation.status())
                 ? calculation.quantity() : null;
         Quantity allowanceQuantity = requiredQuantity;
         Quantity procurementQuantity = null;
@@ -325,7 +472,7 @@ public final class AiQuoteSnapshotBuilder {
         Quantity customerChargeQuantity = null;
         BigDecimal lineTotal = null;
 
-        if (calculation.status() == CalculationStatus.VALID) {
+        if (hasCalculatedQuantity(calculation.status())) {
             try {
                 if (components.contains(ChargeComponent.MATERIAL)
                         && work.settlementMode == SettlementMode.MATERIAL_AND_LABOR) {
@@ -336,7 +483,7 @@ public final class AiQuoteSnapshotBuilder {
                         procurementQuantity = zero(requiredQuantity.unit());
                     } else if (proposal.procurementOutputReference() != null) {
                         CalculationResult procurementResult = calculateOutput(plan, proposal.procurementOutputReference());
-                        if (procurementResult.status() != CalculationStatus.VALID) {
+                        if (!hasCalculatedQuantity(procurementResult.status())) {
                             calculation = procurementResult;
                             throw new CalculationFailure("A beszerzési mennyiség nem számítható ki.");
                         }
@@ -354,7 +501,7 @@ public final class AiQuoteSnapshotBuilder {
                     if (proposal.procurementPackageCountReference() != null) {
                         CalculationResult packageResult =
                                 calculateOutput(plan, proposal.procurementPackageCountReference());
-                        if (packageResult.status() != CalculationStatus.VALID
+                        if (!hasCalculatedQuantity(packageResult.status())
                                 || packageResult.quantity().unit() != QuantityUnit.EACH
                                 || packageResult.quantity().value().stripTrailingZeros().scale() > 0) {
                             calculation = invalidResult("INVALID_PACKAGE_COUNT",
@@ -366,7 +513,7 @@ public final class AiQuoteSnapshotBuilder {
                     }
                 }
 
-                if (calculation.status() == CalculationStatus.VALID) {
+                if (hasCalculatedQuantity(calculation.status())) {
                     for (ChargeComponent component : components) {
                         String requirementId = requirementId(lineItemId, component);
                         Quantity chargedQuantity = chargeable
@@ -420,7 +567,7 @@ public final class AiQuoteSnapshotBuilder {
                     }
                 }
             } catch (CalculationFailure | IllegalArgumentException exception) {
-                if (calculation.status() == CalculationStatus.VALID) {
+                if (hasCalculatedQuantity(calculation.status())) {
                     calculation = invalidResult("INVALID_REQUIREMENT",
                             "Az ajánlati követelmény vagy mennyiségi kapcsolat érvénytelen: "
                                     + safeMessage(exception),
@@ -440,7 +587,7 @@ public final class AiQuoteSnapshotBuilder {
             }
         }
 
-        if (calculation.status() != CalculationStatus.VALID) {
+        if (!hasCalculatedQuantity(calculation.status())) {
             requirementSnapshots.clear();
             for (ChargeComponent component : components) {
                 requirementSnapshots.add(new DraftQuoteSnapshot.RequirementSnapshot(
@@ -611,7 +758,7 @@ public final class AiQuoteSnapshotBuilder {
 
         List<CalculationStep> steps = new ArrayList<>();
         Set<CalculationOperation> allowed = config.allowedCalculations().isEmpty()
-                ? Set.of(CalculationOperation.DIRECT) : config.allowedCalculations();
+                ? Set.of(CalculationOperation.values()) : config.allowedCalculations();
         boolean invalidOperation = false;
         for (AiQuoteDtos.StepProposal step : proposal.steps()) {
             if (step == null) {
@@ -804,7 +951,7 @@ public final class AiQuoteSnapshotBuilder {
                     requestedQuantity = candidate;
                 } else if (source.source() != InputSource.AI_ASSUMPTION) {
                     workReviewReasons.add("A kért mennyiség ügyfélszövegbeli forrása nem igazolható.");
-                    warnings.add("Egy AI által megadott munkamennyiség forrása nem igazolható; "
+                    warnings.add("Egy Mira által megadott munkamennyiség forrása nem igazolható; "
                             + "az adatot nem tekintjük ügyfél által közölt mennyiségnek.");
                 } else {
                     workReviewReasons.add("A kért mennyiség AI-feltételezés, ezért nem használható tényként.");
@@ -1055,7 +1202,8 @@ public final class AiQuoteSnapshotBuilder {
             return CalculationStatus.NEEDS_INPUT;
         }
         if (snapshot.lineItems().stream().anyMatch(line ->
-                line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW)
+                line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW
+                        || line.calculationResult().status() == CalculationStatus.ESTIMATE)
                 || snapshot.workItems().stream().anyMatch(work ->
                 work.recognitionStatus() != WorkRecognitionStatus.MAPPED)) {
             return CalculationStatus.NEEDS_REVIEW;
@@ -1181,6 +1329,19 @@ public final class AiQuoteSnapshotBuilder {
         return exception.getMessage() == null ? "A kalkuláció érvénytelen." : exception.getMessage();
     }
 
+    private boolean hasCalculatedQuantity(CalculationStatus status) {
+        return status == CalculationStatus.VALID || status == CalculationStatus.ESTIMATE;
+    }
+
+    private boolean hasSupportedUnit(String unit) {
+        try {
+            QuantityUnit.fromCode(unit);
+            return true;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
     public record BuildResult(
             DraftQuoteSnapshot snapshot,
             List<String> reviewWarnings,
@@ -1230,6 +1391,8 @@ public final class AiQuoteSnapshotBuilder {
         private final boolean explicitlyRequested;
         private final List<String> assumptions;
         private final List<String> missingParameters;
+        private final List<DraftQuoteSnapshot.ClarificationSnapshot> clarificationQuestions =
+                new ArrayList<>();
         private final List<String> reviewReasons;
         private final List<LineBuild> lineBuilds = new ArrayList<>();
         private final List<DraftQuoteSnapshot.UnmappedLineSnapshot> unmappedLines = new ArrayList<>();

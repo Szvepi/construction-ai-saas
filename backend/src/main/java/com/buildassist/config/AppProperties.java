@@ -12,6 +12,7 @@ public class AppProperties {
     private final Cors cors = new Cors();
     private final Encryption encryption = new Encryption();
     private final Gmail gmail = new Gmail();
+    private final QuoteEmail quoteEmail = new QuoteEmail();
     private final EmailClassification emailClassification = new EmailClassification();
     private final OpenAi openAi = new OpenAi();
     private String frontendUrl;
@@ -53,6 +54,11 @@ public class AppProperties {
         private int historyQuotaUnits = 2;
         private int profileQuotaUnits = 1;
         private int draftCreateQuotaUnits = 10;
+    }
+
+    @Data
+    public static class QuoteEmail {
+        private String fromAddress = "noreply@mira.hu";
     }
 
     @Data

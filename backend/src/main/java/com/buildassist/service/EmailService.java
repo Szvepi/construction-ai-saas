@@ -73,6 +73,7 @@ public class EmailService {
                         email.isReplied(),
                         email.getCategory(),
                         emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(email.getId())
+                                .filter(this::hasQuoteSnapshot)
                                 .map(com.buildassist.model.EmailDraft::getStatus)
                                 .orElse(null),
                         email.getClassificationStatus(),
@@ -205,12 +206,11 @@ public class EmailService {
             throw new IllegalStateException("Email does not belong to user's Gmail connection");
         }
 
-        DraftDtos.GenerateDraftResponse draftEmail =
-                emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(emailId)
-                        .filter(draft -> draft.getQuoteSnapshotJson() != null
-                                && !draft.getQuoteSnapshotJson().isBlank())
-                        .map(draft -> aiDraftService.responseForEmail(draft, userId))
-                        .orElse(null);
+        EmailDraft latestDraft = emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(emailId)
+                .orElse(null);
+        DraftDtos.GenerateDraftResponse draftEmail = latestDraft != null && hasQuoteSnapshot(latestDraft)
+                ? aiDraftService.responseForEmail(latestDraft, userId)
+                : null;
 
         return new EmailDetailResponse(
                 email.getId(),
@@ -223,7 +223,12 @@ public class EmailService {
                 email.getClassificationStatus(),
                 email.getClassificationReason(),
                 email.getClassificationEvidence(),
+                latestDraft == null ? null : latestDraft.getAdditionalNotes(),
                 draftEmail);
+    }
+
+    private boolean hasQuoteSnapshot(EmailDraft draft) {
+        return draft.getQuoteSnapshotJson() != null && !draft.getQuoteSnapshotJson().isBlank();
     }
 
     @Transactional

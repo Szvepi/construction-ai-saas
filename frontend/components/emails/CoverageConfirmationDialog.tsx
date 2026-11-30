@@ -63,7 +63,7 @@ export function CoverageConfirmationDialog({unresolvedIssues, busy, onReturn, on
                             Az ajánlat ellenőrzést igényel
                         </h2>
                         <p id="coverage-dialog-description" className="mt-1 text-sm text-slate-600">
-                            Az alábbi munkák vagy AI-figyelmeztetések még nincsenek feloldva. Készíthetsz Gmail-piszkozatot így is.
+                            Az alábbi munkák vagy AI-figyelmeztetések még nincsenek feloldva. Az ajánlat e-mailben így is elküldhető.
                         </p>
                     </div>
                 </div>
@@ -79,7 +79,7 @@ export function CoverageConfirmationDialog({unresolvedIssues, busy, onReturn, on
                         Vissza az ajánlathoz
                     </Button>
                     <Button type="button" disabled={busy} onClick={onContinue}>
-                        {busy ? "Gmail-piszkozat készül…" : "Gmail-piszkozat készítése így is"}
+                        {busy ? "E-mail küldése…" : "Ajánlat elküldése így is"}
                     </Button>
                 </div>
             </div>

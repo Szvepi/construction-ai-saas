@@ -21,7 +21,11 @@ export type EmailSearchResponse = {
   reviewCount: number;
 };
 
-export type EmailDetail = EmailSummary & { bodyText: string; draftEmail?: GenerateDraftResponse | null };
+export type EmailDetail = EmailSummary & {
+  bodyText: string;
+  additionalNotes: string | null;
+  draftEmail?: GenerateDraftResponse | null;
+};
 
 export type GmailStatus = {
   connected: boolean;
@@ -36,7 +40,7 @@ export type QuoteSetupStatus = {
   missingRequirements: ("COMPANY_PROFILE" | "CATALOG")[];
 };
 
-export type CalculationStatus = "VALID" | "NEEDS_INPUT" | "NEEDS_REVIEW" | "INVALID";
+export type CalculationStatus = "VALID" | "ESTIMATE" | "NEEDS_INPUT" | "NEEDS_REVIEW" | "INVALID";
 export type WorkRecognitionStatus = "MAPPED" | "PARTIALLY_MAPPED" | "UNMAPPED" | "NEEDS_REVIEW";
 export type CalculationInputSource =
   | "CUSTOMER_EMAIL"
@@ -70,6 +74,14 @@ export type DraftQuoteSnapshot = {
       explanation: string | null;
       reason: string;
       assumptions: string[];
+    }[];
+    clarificationQuestions: {
+      clarificationId: string;
+      lineItemId: string;
+      parameterId: string;
+      unit: string;
+      question: string;
+      status: "OPEN" | "ANSWERED" | "SITE_VISIT_REQUIRED";
     }[];
   }[];
   lineItems: {
@@ -154,7 +166,7 @@ export type GenerateDraftResponse = {
   coverageItems?: CoverageWorkItem[];
   coverageWarnings?: CoverageWarning[];
   analysisFresh?: boolean;
-  gmailDraftCreated?: boolean;
+  quoteEmailSent?: boolean;
   quoteSnapshot?: DraftQuoteSnapshot | null;
   calculationStatus?: CalculationStatus;
   netQuotePrice?: number | null;
@@ -285,6 +297,8 @@ export type SaveDraftRequest = {
   includeAdditionalNotes?: boolean;
   expectedVersion?: number;
 };
+
+export type ClarificationAction = "PROVIDE_VALUE" | "ACCEPT_ESTIMATE" | "SITE_VISIT_REQUIRED";
 
 export type CatalogItemType = "MATERIAL" | "LABOR" | "COMBINED" | "OTHER";
 

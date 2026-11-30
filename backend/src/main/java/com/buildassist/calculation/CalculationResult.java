@@ -11,8 +11,8 @@ public record CalculationResult(
     public CalculationResult {
         issues = List.copyOf(issues);
         trace = List.copyOf(trace);
-        if (status != CalculationStatus.VALID && quantity != null) {
-            throw new IllegalArgumentException("Only a valid calculation may expose a final quantity.");
+        if (status != CalculationStatus.VALID && status != CalculationStatus.ESTIMATE && quantity != null) {
+            throw new IllegalArgumentException("Only a valid calculation or estimate may expose a quantity.");
         }
     }
 }

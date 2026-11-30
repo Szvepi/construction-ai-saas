@@ -154,6 +154,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 SELECT d.status
                 FROM email_drafts d
                 WHERE d.email_id = e.id
+                  AND d.quote_snapshot IS NOT NULL
+                  AND BTRIM(d.quote_snapshot) <> ''
                 ORDER BY d.created_at DESC, d.id DESC
                 LIMIT 1
             ) latest ON TRUE
@@ -232,6 +234,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 SELECT d.status
                 FROM email_drafts d
                 WHERE d.email_id = e.id
+                  AND d.quote_snapshot IS NOT NULL
+                  AND BTRIM(d.quote_snapshot) <> ''
                 ORDER BY d.created_at DESC, d.id DESC
                 LIMIT 1
             ) latest ON TRUE

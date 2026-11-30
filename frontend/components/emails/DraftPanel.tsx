@@ -10,8 +10,10 @@ import type {
     CoverageWarning,
     CoverageWorkItem,
     CatalogItem,
+    ClarificationAction,
     DraftLineItem,
     DraftQuoteSnapshot,
+    CalculationStatus,
     EmailDetail,
     GenerateDraftResponse,
     QuoteSetupStatus,
@@ -38,12 +40,22 @@ type DraftFields = {
     lineItems: DraftLineItem[];
 };
 
+const SUPPORTED_CATALOG_UNITS = new Set([
+    "mm", "cm", "m", "fm", "folyóméter", "folyometer", "m2", "m²", "m3", "m³",
+    "l", "liter", "litre", "m2/l", "m²/l", "db", "darab", "alkalom", "%",
+    "percent", "százalék", "szazalek", "scalar", "1", "kg", "h", "óra", "ora",
+]);
+
 function snapshot(fields: DraftFields): string {
     return JSON.stringify(fields);
 }
 
 function normalizeLineItems(items: DraftLineItem[] | null | undefined): DraftLineItem[] {
     return (items ?? []).map((item) => ({...item}));
+}
+
+function hasSupportedCatalogUnit(unit: string): boolean {
+    return SUPPORTED_CATALOG_UNITS.has(unit.trim().toLocaleLowerCase("hu-HU"));
 }
 
 export function DraftPanel({
@@ -69,11 +81,12 @@ export function DraftPanel({
     const [quoteSnapshot, setQuoteSnapshot] = useState<DraftQuoteSnapshot | null>(null);
     const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
     const [netQuotePrice, setNetQuotePrice] = useState<number | null>(null);
+    const [calculationStatus, setCalculationStatus] = useState<CalculationStatus | null>(null);
     const [reviewWarnings, setReviewWarnings] = useState<string[]>([]);
     const [coverageItems, setCoverageItems] = useState<CoverageWorkItem[]>([]);
     const [coverageWarnings, setCoverageWarnings] = useState<CoverageWarning[]>([]);
     const [analysisFresh, setAnalysisFresh] = useState(true);
-    const [gmailDraftCreated, setGmailDraftCreated] = useState(false);
+    const [quoteEmailSent, setQuoteEmailSent] = useState(false);
     const [confirmationIssues, setConfirmationIssues] = useState<string[] | null>(null);
     const [confirmationFingerprint, setConfirmationFingerprint] = useState<string | null>(null);
     const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
@@ -151,14 +164,14 @@ export function DraftPanel({
             lineItemCount: lineItems.length,
             quoteReady,
             previewReady: Boolean(previewGenerated && pdfUrl && !isDirty),
-            gmailDraftCreated,
+            quoteEmailSent,
         });
     }, [
         analysisFresh,
         coverageItems,
         coverageWarnings,
         draftId,
-        gmailDraftCreated,
+        quoteEmailSent,
         isDirty,
         lineItems.length,
         netQuotePrice,
@@ -177,7 +190,8 @@ export function DraftPanel({
         apiFetch<CatalogItem[]>("/api/catalog")
             .then((items) => {
                 if (active) setCatalogItems(items.filter((item) =>
-                    item.name.trim() !== "" && item.netSellingUnitPrice > 0));
+                    item.name.trim() !== "" && item.netSellingUnitPrice > 0
+                    && hasSupportedCatalogUnit(item.unit)));
             })
             .catch((err) => {
                 if (active) setError(err instanceof ApiError ? err.message : "A katalógus betöltése sikertelen.");
@@ -213,11 +227,12 @@ export function DraftPanel({
             setDraftVersion(currentEmail.draftEmail.draftVersion ?? null);
             setQuoteSnapshot(currentEmail.draftEmail.quoteSnapshot ?? null);
             setNetQuotePrice(currentEmail.draftEmail.netQuotePrice ?? null);
+            setCalculationStatus(currentEmail.draftEmail.calculationStatus ?? null);
             setReviewWarnings(currentEmail.draftEmail.reviewWarnings ?? []);
             setCoverageItems(currentEmail.draftEmail.coverageItems ?? []);
             setCoverageWarnings(currentEmail.draftEmail.coverageWarnings ?? []);
             setAnalysisFresh(currentEmail.draftEmail.analysisFresh ?? true);
-            setGmailDraftCreated(currentEmail.draftEmail.gmailDraftCreated ?? false);
+            setQuoteEmailSent(currentEmail.draftEmail.quoteEmailSent ?? false);
             setLineItems(items);
             setSavedSnapshot(snapshot(initialFields));
             if (currentEmail.draftEmail.draftBody) {
@@ -239,7 +254,7 @@ export function DraftPanel({
         } else {
             const emptyFields: DraftFields = {
                 clientName: "",
-                additionalNotes: "",
+                additionalNotes: currentEmail?.additionalNotes ?? "",
                 includeAdditionalNotes: true,
                 lineItems: [],
             };
@@ -259,11 +274,12 @@ export function DraftPanel({
             setDraftVersion(null);
             setQuoteSnapshot(null);
             setNetQuotePrice(null);
+            setCalculationStatus(null);
             setReviewWarnings([]);
             setCoverageItems([]);
             setCoverageWarnings([]);
             setAnalysisFresh(true);
-            setGmailDraftCreated(false);
+            setQuoteEmailSent(false);
             setLineItems([]);
             setSavedSnapshot(snapshot(emptyFields));
         }
@@ -293,6 +309,12 @@ export function DraftPanel({
         () => netQuotePrice,
         [netQuotePrice],
     );
+    const excludedWorkIds = new Set(
+        coverageItems.filter((work) => work.status === "EXCLUDED").map((work) => work.workId),
+    );
+    const hasOpenClarifications = (quoteSnapshot?.workItems ?? [])
+        .filter((work) => !excludedWorkIds.has(work.workId))
+        .some((work) => work.clarificationQuestions.some((question) => question.status !== "ANSWERED"));
     const isQuoteRequest = email?.category === "QUOTE_REQUEST";
 
     async function analyze() {
@@ -326,11 +348,12 @@ export function DraftPanel({
             setDraftVersion(data.draftVersion ?? null);
             setQuoteSnapshot(data.quoteSnapshot ?? null);
             setNetQuotePrice(data.netQuotePrice ?? null);
+            setCalculationStatus(data.calculationStatus ?? null);
             setReviewWarnings(data.reviewWarnings ?? []);
             setCoverageItems(data.coverageItems ?? []);
             setCoverageWarnings(data.coverageWarnings ?? []);
             setAnalysisFresh(data.analysisFresh);
-            setGmailDraftCreated(false);
+            setQuoteEmailSent(false);
             setLineItems(items);
             setBody("");
             setPdfUrl(null);
@@ -379,11 +402,12 @@ export function DraftPanel({
         setDraftVersion(data.draftVersion ?? null);
         setQuoteSnapshot(data.quoteSnapshot ?? null);
         setNetQuotePrice(data.netQuotePrice ?? null);
+        setCalculationStatus(data.calculationStatus ?? null);
         setLineItems(fields.lineItems);
         setCoverageItems(data.coverageItems ?? []);
         setCoverageWarnings(data.coverageWarnings ?? []);
         setAnalysisFresh(data.analysisFresh ?? true);
-        setGmailDraftCreated(data.gmailDraftCreated ?? false);
+        setQuoteEmailSent(data.quoteEmailSent ?? false);
         setSavedSnapshot(snapshot(fields));
     }
 
@@ -406,6 +430,76 @@ export function DraftPanel({
             setVersionConflict(err instanceof ApiError && err.status === 409);
             setError(err instanceof ApiError ? err.message : "A mentés sikertelen");
             return null;
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
+    async function resolveClarification(
+        clarificationId: string, action: ClarificationAction, value?: number,
+    ) {
+        if (!draftId || busyAction !== null) return;
+        let expectedVersion = draftVersion;
+        if (isDirty) {
+            const saved = await save();
+            if (!saved) return;
+            expectedVersion = saved.draftVersion ?? null;
+        }
+        if (expectedVersion == null) {
+            setError("Az ajánlat verziója nem elérhető. Töltsd be újra az ajánlatot.");
+            return;
+        }
+
+        setBusyAction("save");
+        setError(null);
+        setSaveSuccess(null);
+        setPreviewGenerated(false);
+        try {
+            const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/${draftId}/clarifications`, {
+                method: "POST",
+                body: {
+                    expectedVersion,
+                    answers: [{clarificationId, action, value: value ?? null}],
+                },
+            });
+            applySavedDraft(data);
+            setBody("");
+            setPdfUrl(null);
+            setSaveSuccess("A pontosítás mentésre került, a számítás frissült.");
+        } catch (err) {
+            setVersionConflict(err instanceof ApiError && err.status === 409);
+            setError(err instanceof ApiError ? err.message : "A pontosítás mentése sikertelen.");
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
+    async function saveAdditionalNotes() {
+        if (draftId) {
+            await save();
+            return;
+        }
+        if (busyAction !== null) return;
+
+        setBusyAction("save");
+        setError(null);
+        setSaveSuccess(null);
+        try {
+            const result = await apiFetch<{additionalNotes: string | null}>(`/api/drafts/notes/${emailId}`, {
+                method: "POST",
+                body: {additionalNotes},
+            });
+            const fields: DraftFields = {
+                clientName,
+                additionalNotes: result.additionalNotes ?? "",
+                includeAdditionalNotes,
+                lineItems,
+            };
+            setAdditionalNotes(fields.additionalNotes);
+            setSavedSnapshot(snapshot(fields));
+            setSaveSuccess("A kiegészítés mentésre került.");
+        } catch (err) {
+            setError(err instanceof ApiError ? err.message : "A kiegészítés mentése sikertelen.");
         } finally {
             setBusyAction(null);
         }
@@ -587,7 +681,7 @@ export function DraftPanel({
         }
     }
 
-    async function finalizeGmailDraft(
+    async function finalizeQuoteEmail(
         confirmIncomplete: boolean,
         expectedFingerprint = confirmationFingerprint,
     ) {
@@ -610,11 +704,11 @@ export function DraftPanel({
             applySavedDraft(data);
             setConfirmationIssues(null);
             setConfirmationFingerprint(null);
-            setSaveSuccess("A Gmail-piszkozat elkészült. Ellenőrizd a Gmailben, mielőtt elküldöd.");
+            setSaveSuccess("Az ajánlatot tartalmazó e-mailt elküldtük az ügyfélnek.");
             onSent();
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
-            setError(err instanceof ApiError ? err.message : "A Gmail-piszkozat létrehozása sikertelen");
+            setError(err instanceof ApiError ? err.message : "Az ajánlat e-mailben történő elküldése sikertelen.");
         } finally {
             setBusyAction(null);
         }
@@ -699,9 +793,9 @@ export function DraftPanel({
         }
     }
 
-    async function createGmailDraft() {
+    async function sendQuoteEmail() {
         if (!draftId || busyAction !== null) return;
-        if (isDirty && !window.confirm("A Gmail-piszkozat készítése elmenti az aktuális ajánlatot. Folytatod?")) {
+        if (isDirty && !window.confirm("Az e-mail elküldése elmenti az aktuális ajánlatot. Folytatod?")) {
             return;
         }
         const saved = await save();
@@ -728,7 +822,7 @@ export function DraftPanel({
         } finally {
             setBusyAction(null);
         }
-        if (shouldFinalize) await finalizeGmailDraft(false, currentQuoteFingerprint);
+        if (shouldFinalize) await finalizeQuoteEmail(false, currentQuoteFingerprint);
     }
 
     if (!isQuoteRequest) {
@@ -770,7 +864,7 @@ export function DraftPanel({
                         {busyAction === "analyze" && "Mira elemzi a levelet és összeállítja a javasolt tételeket…"}
                         {busyAction === "save" && "Az ajánlat módosításainak mentése folyamatban…"}
                         {busyAction === "preview" && "A PDF-előnézet készítése folyamatban…"}
-                        {busyAction === "finalize" && "A Gmail-piszkozat készítése folyamatban…"}
+                        {busyAction === "finalize" && "Az ajánlat e-mailben történő elküldése folyamatban…"}
                     </span>
                 </p>
             )}
@@ -789,11 +883,18 @@ export function DraftPanel({
                 quoteSnapshot={quoteSnapshot}
                 catalogItems={catalogItems}
                 onAddCatalogLine={addCatalogLine}
+                onResolveClarification={(clarificationId, action, value) => {
+                    void resolveClarification(clarificationId, action, value);
+                }}
+                notesDirty={isDirty}
+                notesSaving={busyAction === "save"}
+                saveSuccess={saveSuccess}
                 analysisFresh={analysisFresh}
                 quoteSetupStatus={quoteSetupStatus}
                 quoteSetupError={quoteSetupError}
                 busy={busyAction !== null}
                 onAnalyze={analyze}
+                onSaveAdditionalNotes={saveAdditionalNotes}
                 onClientNameChange={(value) => {
                     setPreviewGenerated(false);
                     setClientName(value);
@@ -801,6 +902,7 @@ export function DraftPanel({
                 onAdditionalNotesChange={(value) => {
                     setPreviewGenerated(false);
                     if (value !== additionalNotes) setAnalysisFresh(false);
+                    setSaveSuccess(null);
                     setAdditionalNotes(value);
                 }}
                 onIncludeAdditionalNotesChange={(value) => {
@@ -837,11 +939,13 @@ export function DraftPanel({
                     <DraftActions
                         draftId={draftId}
                         lineItemCount={lineItems.length}
+                        hasOpenClarifications={hasOpenClarifications}
                         busyAction={busyAction}
                         isDirty={isDirty}
-                        gmailDraftCreated={gmailDraftCreated}
+                        quoteEmailSent={quoteEmailSent}
                         saveSuccess={saveSuccess}
                         total={total}
+                        calculationStatus={calculationStatus}
                         taxRegime={taxRegime ?? "AAM"}
                         vatRate={vatRate}
                         vatAmount={vatAmount}
@@ -849,7 +953,7 @@ export function DraftPanel({
                         taxConfigurationValid={taxConfigurationValid}
                         onSave={save}
                         onPreview={preview}
-                        onCreateGmailDraft={createGmailDraft}
+                        onSendQuoteEmail={sendQuoteEmail}
                     />
                 </>
             )}
@@ -866,7 +970,7 @@ export function DraftPanel({
                             block: "center",
                         });
                     }}
-                    onContinue={() => void finalizeGmailDraft(true)}
+                    onContinue={() => void finalizeQuoteEmail(true)}
                 />
             )}
 

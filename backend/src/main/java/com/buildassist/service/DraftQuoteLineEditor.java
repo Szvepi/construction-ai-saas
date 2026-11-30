@@ -21,6 +21,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -81,15 +82,11 @@ public final class DraftQuoteLineEditor {
                         original.id(), null, original.unit(), InputSource.AI_ASSUMPTION,
                         false, REJECTED_ASSUMPTION_EVIDENCE));
                 continue;
+            } else if (InputSource.USER_OVERRIDE.name().equals(submitted.source()) && value != null) {
+                source = InputSource.USER_OVERRIDE;
+                approved = true;
             } else if (source == InputSource.AI_ASSUMPTION) {
-                if (submitted.source() != null
-                        && InputSource.USER_OVERRIDE.name().equals(submitted.source())
-                        && value != null && !Objects.equals(original.value(), value)) {
-                    source = InputSource.USER_OVERRIDE;
-                    approved = true;
-                } else {
-                    approved = effectiveApproval && value != null;
-                }
+                approved = effectiveApproval && value != null;
             } else if (!Objects.equals(original.value(), value)) {
                 source = InputSource.USER_OVERRIDE;
                 approved = true;
@@ -105,15 +102,22 @@ public final class DraftQuoteLineEditor {
         }
 
         boolean unresolvedAiAssumption = inputs.stream().anyMatch(input ->
-                input.source() == InputSource.AI_ASSUMPTION && input.value() != null && !input.approved());
+                input.source() == InputSource.AI_ASSUMPTION && input.value() != null && !input.approved())
+                || (!line.assumptions().isEmpty() && !effectiveApproval);
+        Set<String> usedInputs = line.calculationPlan().steps().stream()
+                .flatMap(step -> step.operands().stream())
+                .collect(java.util.stream.Collectors.toSet());
+        boolean missingUsedInput = inputs.stream()
+                .anyMatch(input -> usedInputs.contains(input.id()) && input.value() == null);
         List<String> reviewReasons = line.calculationPlan().reviewReasons().stream()
                 .filter(reason -> !reason.startsWith("AI-javaslat,") || unresolvedAiAssumption)
+                .filter(reason -> missingUsedInput || !reason.startsWith("Hiányzó paraméter:"))
                 .toList();
         CalculationPlan plan = new CalculationPlan(
                 inputs, line.calculationPlan().steps(),
                 line.calculationPlan().outputReference(), reviewReasons);
         CalculationResult result = calculator.calculate(plan);
-        if (result.status() != CalculationStatus.VALID) {
+        if (!hasCalculatedQuantity(result.status())) {
             List<DraftQuoteSnapshot.RequirementSnapshot> incomplete = line.requirements().stream()
                     .map(requirement -> new DraftQuoteSnapshot.RequirementSnapshot(
                             requirement.requirementId(), requirement.component(), null, null, null,
@@ -145,7 +149,7 @@ public final class DraftQuoteLineEditor {
         }
         if (line.procurementPackageCountReference() != null) {
             CalculationResult packageResult = calculateOutput(plan, line.procurementPackageCountReference());
-            if (packageResult.status() != CalculationStatus.VALID
+            if (!hasCalculatedQuantity(packageResult.status())
                     || packageResult.quantity().unit() != QuantityUnit.EACH
                     || packageResult.quantity().value().stripTrailingZeros().scale() > 0) {
                 throw new IllegalArgumentException("A beszerzési kiszerelések darabszáma érvénytelen.");
@@ -174,7 +178,8 @@ public final class DraftQuoteLineEditor {
 
         boolean approved = effectiveApproval
                 && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
-                && !input.approved());
+                && !input.approved())
+                && (line.assumptions().isEmpty() || effectiveApproval);
         String approvedFingerprint = approved ? fingerprint(plan) : null;
         return copy(line, plan, result, required, procurement, customerCharge, packageCount,
                 requirements, adjusted, approvedFingerprint, approved, null);
@@ -208,6 +213,10 @@ public final class DraftQuoteLineEditor {
                 .anyMatch(requirement -> requirement.component() == ChargeComponent.MATERIAL);
     }
 
+    private boolean hasCalculatedQuantity(CalculationStatus status) {
+        return status == CalculationStatus.VALID || status == CalculationStatus.ESTIMATE;
+    }
+
     private String fingerprint(CalculationPlan plan) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -226,7 +235,7 @@ public final class DraftQuoteLineEditor {
                 line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
                 line.settlementMode(), requirements, plan, result, required, procurement,
                 customerCharge,
-                result.status() == CalculationStatus.VALID ? line.userOverrideQuantity() : null,
+                hasCalculatedQuantity(result.status()) ? line.userOverrideQuantity() : null,
                 assumptionsApproved,
                 approvedFingerprint, line.explanation(), netLineTotal, line.chargeable(),
                 packageCount, line.assumptions(), line.procurementOutputReference(),

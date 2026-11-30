@@ -6,6 +6,7 @@ import type {
     CoverageStatus,
     CoverageWarning,
     CoverageWorkItem,
+    ClarificationAction,
     DraftLineItem,
     DraftQuoteSnapshot,
     QuoteSetupStatus,
@@ -27,10 +28,14 @@ type Props = {
     quoteSnapshot: DraftQuoteSnapshot | null;
     catalogItems: CatalogItem[];
     busy: boolean;
+    notesDirty: boolean;
+    notesSaving: boolean;
+    saveSuccess: string | null;
     analysisFresh: boolean;
     quoteSetupStatus: QuoteSetupStatus | null;
     quoteSetupError: string | null;
     onAnalyze: () => void;
+    onSaveAdditionalNotes: () => void;
     onClientNameChange: (value: string) => void;
     onAdditionalNotesChange: (value: string) => void;
     onIncludeAdditionalNotesChange: (value: boolean) => void;
@@ -40,7 +45,12 @@ type Props = {
         workId: string, catalogItemId: number, unmappedId: string | null,
         parameters: { id: string; value: number; unit: string }[]
     ) => void;
+    onResolveClarification: (
+        clarificationId: string, action: ClarificationAction, value?: number
+    ) => void;
 };
+
+type ClarificationQuestion = DraftQuoteSnapshot["workItems"][number]["clarificationQuestions"][number];
 
 function capitalizeFirstLetter(value: string): string {
     return value.charAt(0).toLocaleUpperCase("hu-HU") + value.slice(1);
@@ -206,17 +216,23 @@ export function DraftAnalysisPanel({
                                        quoteSnapshot,
                                        catalogItems,
                                        busy,
+                                       notesDirty,
+                                       notesSaving,
+                                       saveSuccess,
                                        analysisFresh,
                                        quoteSetupStatus,
                                        quoteSetupError,
                                        onAnalyze,
+                                       onSaveAdditionalNotes,
                                        onClientNameChange,
                                        onAdditionalNotesChange,
                                        onIncludeAdditionalNotesChange,
                                        onSetWorkDecision,
                                        onAcknowledgeWarning,
                                        onAddCatalogLine,
+                                       onResolveClarification,
                                    }: Props) {
+    const [clarificationValues, setClarificationValues] = useState<Record<string, string>>({});
     const notesId = `additional-notes-${emailId}`;
     const includeNotesId = `include-additional-notes-${emailId}`;
     const clientNameId = `client-name-${emailId}`;
@@ -301,9 +317,26 @@ export function DraftAnalysisPanel({
                                 className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50"
                                 placeholder="Például: telefonon egyeztettük a bontást is, a terület 35 m²."
                             />
-                            <p className="mt-1.5 text-xs text-slate-500">
-                                Mira az elemzéskor figyelembe veszi ezt a szöveget.
-                            </p>
+                            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs text-slate-500">
+                                    Mira az elemzéskor figyelembe veszi ezt a szöveget.
+                                </p>
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    onClick={onSaveAdditionalNotes}
+                                    disabled={busy || !notesDirty}
+                                >
+                                    {notesSaving
+                                        ? "Mentés…"
+                                        : draftId ? "Módosítások mentése" : "Kiegészítés mentése"}
+                                </Button>
+                            </div>
+                            {saveSuccess && (
+                                <p role="status" className="mt-2 text-xs font-medium text-emerald-700">
+                                    {saveSuccess}
+                                </p>
+                            )}
                             {draftId && setupReady && (
                                 <label htmlFor={includeNotesId}
                                        className="mt-3 flex items-start gap-2.5 text-sm text-slate-700">
@@ -367,6 +400,18 @@ export function DraftAnalysisPanel({
                     {coverageItems.length > 0 && (
                         <ul className="mt-3 space-y-3">
                             {coverageItems.map((work) => {
+                                const snapshotWork = quoteSnapshot?.workItems.find(
+                                    (candidate) => candidate.workId === work.workId,
+                                );
+                                const questionsByTarget = new Map<string, ClarificationQuestion>();
+                                (snapshotWork?.clarificationQuestions ?? []).forEach((question) => {
+                                    const key = `${question.parameterId}|${question.unit}`;
+                                    const existing = questionsByTarget.get(key);
+                                    if (!existing || (existing.status === "ANSWERED" && question.status !== "ANSWERED")) {
+                                        questionsByTarget.set(key, question);
+                                    }
+                                });
+                                const clarificationQuestions = Array.from(questionsByTarget.values());
                                 const statusLabel = work.status === "INCLUDED"
                                     ? work.userConfirmed ? "Jóváhagyva – szerepel az ajánlatban" : "Mira talált hozzá egy ajánlati tételt – ellenőrizd"
                                     : work.status === "MISSING"
@@ -405,8 +450,114 @@ export function DraftAnalysisPanel({
                                                         ? "érvénytelen bemenet vagy művelet"
                                                         : work.calculationStatus === "NEEDS_INPUT"
                                                             ? "hiányzó adat"
+                                                            : work.calculationStatus === "ESTIMATE"
+                                                                ? "előzetes becslés, jóváhagyás szükséges"
                                                             : "feltételezés ellenőrzése szükséges"}
                                                     </p>
+                                                )}
+                                                {clarificationQuestions.length > 0 && (
+                                                    <div className="mt-3 space-y-2">
+                                                        <p className="text-xs font-semibold text-slate-700">
+                                                            Pontosítás a kivitelezőnek
+                                                        </p>
+                                                        {clarificationQuestions.map((question) => {
+                                                            const matchingLines = quoteSnapshot?.lineItems.filter(
+                                                                (candidate) => candidate.workId === work.workId,
+                                                            ) ?? [];
+                                                            const matchingInputs = matchingLines.map((candidate) => ({
+                                                                line: candidate,
+                                                                input: candidate.calculationPlan?.inputs.find((input) =>
+                                                                    input.id === question.parameterId
+                                                                    && input.unit === question.unit),
+                                                            })).filter((candidate) => candidate.input !== undefined);
+                                                            const canAcceptEstimate = matchingInputs.length > 0
+                                                                && matchingInputs.every(({line: targetLine, input}) => {
+                                                                    const pendingEstimates = targetLine.calculationPlan?.inputs
+                                                                        .filter((candidate) =>
+                                                                            candidate.source === "AI_ASSUMPTION"
+                                                                            && !candidate.approved) ?? [];
+                                                                    return input?.source === "AI_ASSUMPTION"
+                                                                        && input.value !== null
+                                                                        && !input.approved
+                                                                        && targetLine.assumptions.length === 0
+                                                                        && pendingEstimates.length === 1;
+                                                                })
+                                                                && new Set(matchingInputs.map(({input}) =>
+                                                                    input?.value)).size === 1;
+                                                            const value = clarificationValues[question.clarificationId] ?? "";
+                                                            const numericValue = value.trim() === "" ? null : Number(value);
+                                                            const excluded = work.status === "EXCLUDED";
+                                                            return (
+                                                                <div key={question.clarificationId}
+                                                                     className="rounded-lg border border-sky-100 bg-sky-50/60 p-3">
+                                                                    <p className="text-sm text-slate-800">{question.question}</p>
+                                                                    {question.status === "ANSWERED" ? (
+                                                                        <p className="mt-1 text-xs font-medium text-emerald-700">
+                                                                            Megválaszolva
+                                                                        </p>
+                                                                    ) : (
+                                                                        <>
+                                                                            {question.status === "SITE_VISIT_REQUIRED" && (
+                                                                                <p className="mt-1 text-xs font-medium text-amber-800">
+                                                                                    Helyszíni felmérés szükséges; az ajánlat addig nem véglegesíthető.
+                                                                                </p>
+                                                                            )}
+                                                                            {!excluded && (
+                                                                                <div className="mt-2 flex flex-wrap items-end gap-2">
+                                                                                    <label className="min-w-40 flex-1 text-xs font-medium text-slate-600">
+                                                                                        Megadott érték ({question.unit})
+                                                                                        <input
+                                                                                            type="number"
+                                                                                            min="0"
+                                                                                            step="any"
+                                                                                            value={value}
+                                                                                            disabled={busy}
+                                                                                            onChange={(event) => setClarificationValues((current) => ({
+                                                                                                ...current,
+                                                                                                [question.clarificationId]: event.target.value,
+                                                                                            }))}
+                                                                                            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm"
+                                                                                        />
+                                                                                    </label>
+                                                                                    <Button
+                                                                                        type="button"
+                                                                                        variant="secondary"
+                                                                                        disabled={busy || numericValue === null
+                                                                                            || !Number.isFinite(numericValue) || numericValue < 0}
+                                                                                        onClick={() => numericValue !== null
+                                                                                            && onResolveClarification(
+                                                                                                question.clarificationId, "PROVIDE_VALUE", numericValue)}
+                                                                                    >
+                                                                                        Érték mentése
+                                                                                    </Button>
+                                                                                    {canAcceptEstimate && (
+                                                                                        <Button
+                                                                                            type="button"
+                                                                                            variant="secondary"
+                                                                                            disabled={busy}
+                                                                                            onClick={() => onResolveClarification(
+                                                                                                question.clarificationId, "ACCEPT_ESTIMATE")}
+                                                                                        >
+                                                                                            AI-becslés elfogadása
+                                                                                        </Button>
+                                                                                    )}
+                                                                                    <Button
+                                                                                        type="button"
+                                                                                        variant="ghost"
+                                                                                        disabled={busy}
+                                                                                        onClick={() => onResolveClarification(
+                                                                                            question.clarificationId, "SITE_VISIT_REQUIRED")}
+                                                                                    >
+                                                                                        Helyszíni felmérés szükséges
+                                                                                    </Button>
+                                                                                </div>
+                                                                            )}
+                                                                        </>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
                                                 )}
                                             </div>
                                             <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -439,8 +590,13 @@ export function DraftAnalysisPanel({
                                                         .map((unmapped, index) => (
                                                             <div key={unmapped.unmappedId ?? `${work.workId}-${index}`}
                                                                  className="basis-full rounded-lg bg-amber-50/60 p-3">
-                                                                <p className="text-xs text-amber-900">
-                                                                    {unmapped.explanation ?? unmapped.reason}
+                                                                {unmapped.explanation && (
+                                                                    <p className="text-xs text-amber-900">
+                                                                        {unmapped.explanation}
+                                                                    </p>
+                                                                )}
+                                                                <p className="mt-1 text-xs text-amber-900">
+                                                                    {unmapped.reason}
                                                                 </p>
                                                                 {catalogItems.length > 0 ? (
                                                                     <CatalogLineMapper
@@ -451,9 +607,7 @@ export function DraftAnalysisPanel({
                                                                         busy={busy}
                                                                         onAdd={onAddCatalogLine}
                                                                     />
-                                                                ) : <p className="mt-2 text-xs text-amber-900">
-                                                                    Előbb adj katalógustételt a céges árjegyzékhez.
-                                                                </p>}
+                                                                ) : null}
                                                             </div>
                                                         ))
                                                 ) : null}

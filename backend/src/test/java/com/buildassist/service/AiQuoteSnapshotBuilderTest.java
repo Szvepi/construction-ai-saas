@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -223,8 +224,10 @@ class AiQuoteSnapshotBuilderTest {
         AiQuoteSnapshotBuilder.BuildResult perLayerResult = builder.build(
                 extraction(perLayerLabor), List.of(labor), email, null);
         assertEquals(CalculationStatus.NEEDS_REVIEW, perLayerResult.calculationStatus());
-        assertNull(perLayerResult.snapshot().lineItems().getFirst().requiredQuantity());
-        assertNull(perLayerResult.snapshot().lineItems().getFirst().netLineTotal());
+        assertEquals(CalculationStatus.ESTIMATE,
+                perLayerResult.snapshot().lineItems().getFirst().calculationResult().status());
+        assertNotNull(perLayerResult.snapshot().lineItems().getFirst().requiredQuantity());
+        assertNotNull(perLayerResult.snapshot().lineItems().getFirst().netLineTotal());
     }
 
     @Test
@@ -404,6 +407,68 @@ class AiQuoteSnapshotBuilderTest {
         assertEquals(CalculationStatus.INVALID,
                 operationResult.snapshot().lineItems().getFirst().calculationResult().status());
         assertNull(operationResult.snapshot().lineItems().getFirst().netLineTotal());
+    }
+
+    @Test
+    void estimatesUnapprovedAssumptionsAndUsesSafeOperationsWithoutCatalogConfiguration() {
+        String email = "Please quote 18 m² of wall coating.";
+        CatalogItem material = item(42L, "Wall coating", "m2", CatalogItemType.MATERIAL,
+                "1000", "500", null, null);
+        AiQuoteDtos.WorkProposal assumedQuantity = work(
+                "coating", "Wall coating", email, null, null,
+                List.of(line("assumed-line", 42L,
+                        List.of(input("area", "18", "m2", "AI_ASSUMPTION", null)),
+                        List.of(step("output", "DIRECT", List.of("area"), "m2")),
+                        "output", null, null)));
+
+        AiQuoteSnapshotBuilder.BuildResult estimate = builder.build(
+                extraction(assumedQuantity), List.of(material), email, null);
+        DraftQuoteSnapshot.QuoteLineSnapshot estimatedLine = estimate.snapshot().lineItems().getFirst();
+
+        assertEquals(CalculationStatus.NEEDS_REVIEW, estimate.calculationStatus());
+        assertEquals(CalculationStatus.ESTIMATE, estimatedLine.calculationResult().status());
+        assertDecimal("18", estimatedLine.requiredQuantity().value());
+        assertEquals(new BigDecimal("18000"), estimate.netQuotePrice());
+        DraftQuoteSnapshotCodec codec = new DraftQuoteSnapshotCodec(objectMapper);
+        assertTrue(codec.encode(codec.seal(estimate.snapshot())).contains("\"ESTIMATE\""));
+
+        String measuredEmail = "Please quote the 3 m by 4 m area.";
+        AiQuoteDtos.WorkProposal measuredArea = work(
+                "measured-area", "Area calculation", measuredEmail, null, null,
+                List.of(line("area-line", 42L,
+                        List.of(input("length", "3", "m", "CUSTOMER_EMAIL", "3 m"),
+                                input("width", "4", "m", "CUSTOMER_EMAIL", "4 m")),
+                        List.of(step("area", "AREA", List.of("length", "width"), "m2")),
+                        "area", null, null)));
+
+        AiQuoteSnapshotBuilder.BuildResult calculated = builder.build(
+                extraction(measuredArea), List.of(material), measuredEmail, null);
+
+        assertEquals(CalculationStatus.VALID, calculated.calculationStatus());
+        assertDecimal("12", calculated.snapshot().lineItems().getFirst().requiredQuantity().value());
+    }
+
+    @Test
+    void unsupportedCatalogUnitsStayVisibleAsUnmappedAndAreNeverPriced() {
+        String email = "Please quote 3 special packs.";
+        CatalogItem unsupported = item(43L, "Special packs", "bundle", CatalogItemType.MATERIAL,
+                "5000", "2500", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "special-packs", "Three special packs", email, null, null,
+                List.of(line("special-line", 43L,
+                        List.of(input("count", "3", "db", "CUSTOMER_EMAIL", "3")),
+                        List.of(step("output", "DIRECT", List.of("count"), "bundle")),
+                        "output", null, null)));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(unsupported), email, null);
+
+        assertTrue(result.snapshot().lineItems().isEmpty());
+        assertEquals(WorkRecognitionStatus.UNMAPPED,
+                result.snapshot().workItems().getFirst().recognitionStatus());
+        assertTrue(result.snapshot().workItems().getFirst().unmappedLines().getFirst()
+                .reason().contains("mértékegysége"));
+        assertNull(result.netQuotePrice());
     }
 
     @Test

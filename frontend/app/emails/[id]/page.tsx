@@ -10,6 +10,7 @@ import {DashboardLayout} from "@/components/layout/DashboardLayout";
 import {DraftPanel} from "@/components/emails/DraftPanel";
 import {EmailSourcePanel} from "@/components/emails/EmailSourcePanel";
 import {QuoteProgressBar, type QuoteProgressData} from "@/components/emails/QuoteProgressBar";
+import {Button} from "@/components/ui/Button";
 
 type PdfPreview = {
     url: string;
@@ -25,6 +26,7 @@ export default function EmailDetailPage() {
     const [error, setError] = useState<string | null>(null);
     const [bodyRefreshError, setBodyRefreshError] = useState<string | null>(null);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+    const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
     const [pdfPreview, setPdfPreview] = useState<PdfPreview | null>(null);
     const [scrollToPdfPreview, setScrollToPdfPreview] = useState(false);
     const [quoteProgress, setQuoteProgress] = useState<QuoteProgressData | null>(null);
@@ -108,11 +110,10 @@ export default function EmailDetailPage() {
                 || (destination.pathname === window.location.pathname && destination.search === window.location.search)) {
                 return;
             }
-            if (window.confirm("Nem mentett módosításaid vannak. Biztosan elhagyod ezt az oldalt?")) return;
-
             event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation();
+            setPendingNavigation(`${destination.pathname}${destination.search}${destination.hash}`);
         }
 
         window.addEventListener("beforeunload", preventAccidentalUnload);
@@ -222,6 +223,46 @@ export default function EmailDetailPage() {
                     </>
                 )}
             </main>
+            {pendingNavigation && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="unsaved-navigation-title"
+                        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+                    >
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 text-amber-800"
+                             aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="h-5 w-5">
+                                <path d="M12 8v4m0 4h.01M10.3 3.9 1.8 18.5A1.7 1.7 0 0 0 3.3 21h17.4a1.7 1.7 0 0 0 1.5-2.5L13.7 3.9a2 2 0 0 0-3.4 0Z"
+                                      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                            </svg>
+                        </div>
+                        <h2 id="unsaved-navigation-title" className="mt-4 text-lg font-semibold text-slate-900">
+                            Nem mentett módosítások
+                        </h2>
+                        <p className="mt-2 text-sm leading-6 text-slate-600">
+                            Mentsd el a kiegészítést vagy az ajánlatot, mielőtt továbblépsz. Ha elveted a módosításokat,
+                            azok elvesznek.
+                        </p>
+                        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button autoFocus onClick={() => setPendingNavigation(null)}>
+                                Maradok, folytatom a szerkesztést
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                onClick={() => {
+                                    const destination = pendingNavigation;
+                                    setPendingNavigation(null);
+                                    if (destination) router.push(destination);
+                                }}
+                            >
+                                Elvetés és továbblépés
+                            </Button>
+                        </div>
+                    </section>
+                </div>
+            )}
         </DashboardLayout>
     );
 }

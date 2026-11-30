@@ -1,6 +1,7 @@
 package com.buildassist.service;
 
 import com.buildassist.calculation.CalculationOperation;
+import com.buildassist.calculation.CalculationInput;
 import com.buildassist.calculation.CatalogCalculationConfig;
 import com.buildassist.calculation.CatalogItemType;
 import com.buildassist.calculation.CatalogParameterConstraint;
@@ -22,7 +23,6 @@ import com.buildassist.repository.CatalogItemRepository;
 import com.buildassist.repository.CompanyProfileRepository;
 import com.buildassist.repository.EmailDraftRepository;
 import com.buildassist.repository.EmailRepository;
-import com.buildassist.repository.GmailConnectionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.List;
@@ -42,6 +42,7 @@ import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,6 +53,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,12 +68,10 @@ class AiDraftServiceCoverageTest {
     @Mock private EmailRepository emailRepository;
     @Mock private CatalogItemRepository catalogItemRepository;
     @Mock private CompanyProfileRepository companyProfileRepository;
-    @Mock private GmailConnectionRepository gmailConnectionRepository;
     @Mock private EmailDraftRepository emailDraftRepository;
-    @Mock private TokenEncryptionService tokenEncryptionService;
     @Mock private SpringTemplateEngine templateEngine;
     @Mock private QuotePdfService quotePdfService;
-    @Mock private QuoteEmailMessageFactory quoteEmailMessageFactory;
+    @Mock private QuoteEmailDeliveryService quoteEmailDeliveryService;
     @Mock private AiQuoteExtractionService aiQuoteExtractionService;
     @Mock private QuoteSetupValidationService quoteSetupValidationService;
     @Mock private ChatModel chatModel;
@@ -94,11 +94,9 @@ class AiDraftServiceCoverageTest {
         DraftQuotePricingService pricingService = new DraftQuotePricingService();
         aiDraftService = new AiDraftService(
                 emailRepository, catalogItemRepository, companyProfileRepository,
-                gmailConnectionRepository, emailDraftRepository, tokenEncryptionService,
-                objectMapper, templateEngine, quotePdfService, quoteEmailMessageFactory,
+                emailDraftRepository, objectMapper, templateEngine, quotePdfService, quoteEmailDeliveryService,
                 coverageService, aiQuoteExtractionService, builder, snapshotService, pricingService,
-                quoteSetupValidationService,
-                mock(GmailApiClient.class));
+                quoteSetupValidationService);
 
         User user = new User();
         user.setId(USER_ID);
@@ -172,6 +170,28 @@ class AiDraftServiceCoverageTest {
         assertEquals(0, new BigDecimal("20").compareTo(
                 persisted.lineItems().getFirst().requiredQuantity().value()));
         assertEquals(response.quoteSnapshot(), persisted);
+    }
+
+    @Test
+    void savesSupplementaryNotesWithoutAiAndReusesThatDraftForLaterAnalysis() throws Exception {
+        DraftDtos.AdditionalNotesResponse savedNotes =
+                aiDraftService.saveAdditionalNotes(EMAIL_ID, USER_ID, "  telefonos egyeztetés  ");
+
+        assertEquals("telefonos egyeztetés", savedNotes.additionalNotes());
+        assertEquals(EmailDraft.DraftStatus.DRAFT, savedDraft.getStatus());
+        assertEquals("", savedDraft.getDraftBody());
+        assertNull(savedDraft.getQuoteSnapshotJson());
+        verify(aiQuoteExtractionService, never()).extract(any(), any(), any());
+
+        when(aiQuoteExtractionService.extract(
+                eq(email), eq(List.of(catalogItem)), eq("telefonos egyeztetés")))
+                .thenReturn(validExtraction());
+        DraftDtos.AnalysisResponse analysis =
+                aiDraftService.analyzeEmail(EMAIL_ID, USER_ID, savedNotes.additionalNotes());
+
+        assertEquals(DRAFT_ID, analysis.draftId());
+        assertEquals("telefonos egyeztetés", savedDraft.getAdditionalNotes());
+        assertTrue(savedDraft.getQuoteSnapshotJson() != null);
     }
 
     @Test
@@ -390,6 +410,88 @@ class AiDraftServiceCoverageTest {
                 line.calculationResult().status());
         assertNull(line.requiredQuantity());
         assertNull(line.netLineTotal());
+    }
+
+    @Test
+    void contractorClarificationAnswersRepriceWithoutAnotherAiCallAndBlockUntilResolved() throws Exception {
+        configureCrushedStoneCatalog(null);
+        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(mappedCrushedStoneClarificationExtraction());
+
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.ClarificationSnapshot question = work.clarificationQuestions().getFirst();
+        assertEquals("thickness", question.parameterId());
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.OPEN, question.status());
+        assertTrue(question.question().contains("rétegvastagságot"));
+        assertFalse(question.question().contains("thickness"));
+
+        DraftDtos.GenerateDraftResponse siteVisit = aiDraftService.resolveClarifications(
+                DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
+                        List.of(new DraftDtos.ClarificationAnswer(
+                                question.clarificationId(),
+                                DraftDtos.ClarificationAction.SITE_VISIT_REQUIRED,
+                                null)),
+                        analysis.draftVersion()), USER_ID);
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.SITE_VISIT_REQUIRED,
+                siteVisit.quoteSnapshot().workItems().getFirst().clarificationQuestions().getFirst().status());
+        org.springframework.web.server.ResponseStatusException blocked = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class, () -> aiDraftService.previewDraft(
+                DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
+                        siteVisit.clientName(), siteVisit.lineItems(), siteVisit.additionalNotes(),
+                        siteVisit.includeAdditionalNotes(), false, null, siteVisit.draftVersion()), USER_ID));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, blocked.getStatusCode());
+
+        DraftDtos.GenerateDraftResponse resolved = aiDraftService.resolveClarifications(
+                DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
+                        List.of(new DraftDtos.ClarificationAnswer(
+                                question.clarificationId(),
+                                DraftDtos.ClarificationAction.PROVIDE_VALUE,
+                                new BigDecimal("0.20"))),
+                        siteVisit.draftVersion()), USER_ID);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot line = resolved.quoteSnapshot().lineItems().getFirst();
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.ANSWERED,
+                resolved.quoteSnapshot().workItems().getFirst().clarificationQuestions().getFirst().status());
+        assertEquals(com.buildassist.calculation.CalculationStatus.VALID,
+                line.calculationResult().status());
+        assertEquals(0, new BigDecimal("9").compareTo(line.requiredQuantity().value()));
+        assertEquals(0, new BigDecimal("45000").compareTo(resolved.netQuotePrice()));
+        verify(aiQuoteExtractionService, times(1)).extract(eq(email), eq(List.of(catalogItem)), eq(null));
+    }
+
+    @Test
+    void contractorCanExplicitlyAcceptAnAiEstimateForAClarification() throws Exception {
+        configureCrushedStoneCatalog(null);
+        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(mappedCrushedStoneEstimateExtraction());
+
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.ClarificationSnapshot question = work.clarificationQuestions().getFirst();
+        DraftDtos.GenerateDraftResponse resolved = aiDraftService.resolveClarifications(
+                DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
+                        List.of(new DraftDtos.ClarificationAnswer(
+                                question.clarificationId(),
+                                DraftDtos.ClarificationAction.ACCEPT_ESTIMATE,
+                                null)),
+                        analysis.draftVersion()), USER_ID);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot line = resolved.quoteSnapshot().lineItems().getFirst();
+        CalculationInput thickness = line.calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("thickness")).findFirst().orElseThrow();
+        assertEquals(InputSource.AI_ASSUMPTION, thickness.source());
+        assertTrue(thickness.approved());
+        assertEquals(com.buildassist.calculation.CalculationStatus.VALID,
+                line.calculationResult().status());
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.ANSWERED,
+                resolved.quoteSnapshot().workItems().getFirst().clarificationQuestions().getFirst().status());
     }
 
     @Test
@@ -668,7 +770,57 @@ class AiDraftServiceCoverageTest {
         assertThrows(IllegalArgumentException.class,
                 () -> aiDraftService.finalizeDraft(DRAFT_ID, bypassAttempt, USER_ID));
         verify(quotePdfService, never()).render(any(String.class));
-        verify(gmailConnectionRepository, never()).findByUserId(anyLong());
+        verify(quoteEmailDeliveryService, never()).sendQuote(
+                any(Email.class), any(byte[].class), anyString(), anyString(), any());
+    }
+
+    @Test
+    void finalizeSendsCentralQuoteEmailAndMarksDraftSentOnlyOnce() throws Exception {
+        DraftDtos.AnalysisResponse analysis = prepareValidDraftForFinalization();
+        DraftDtos.FinalizeDraftRequest request = new DraftDtos.FinalizeDraftRequest(
+                analysis.clientName(), analysis.lineItems(), null, true, false,
+                null, analysis.draftVersion());
+
+        DraftDtos.GenerateDraftResponse sent =
+                aiDraftService.finalizeDraft(DRAFT_ID, request, USER_ID);
+        DraftDtos.GenerateDraftResponse repeated =
+                aiDraftService.finalizeDraft(DRAFT_ID, request, USER_ID);
+
+        assertTrue(sent.quoteEmailSent());
+        assertTrue(repeated.quoteEmailSent());
+        assertEquals(EmailDraft.DraftStatus.SENT, savedDraft.getStatus());
+        assertTrue(savedDraft.getSentAt() != null);
+        verify(quoteEmailDeliveryService, times(1)).sendQuote(
+                eq(email), any(byte[].class), eq("arajanlat-" + DRAFT_ID + ".pdf"),
+                eq(analysis.clientName()), any());
+    }
+
+    @Test
+    void failedQuoteEmailDeliveryDoesNotMarkDraftSent() throws Exception {
+        DraftDtos.AnalysisResponse analysis = prepareValidDraftForFinalization();
+        DraftDtos.FinalizeDraftRequest request = new DraftDtos.FinalizeDraftRequest(
+                analysis.clientName(), analysis.lineItems(), null, true, false,
+                null, analysis.draftVersion());
+        org.mockito.Mockito.doThrow(new jakarta.mail.MessagingException("SMTP unavailable"))
+                .when(quoteEmailDeliveryService).sendQuote(
+                        any(Email.class), any(byte[].class), anyString(), anyString(), any());
+
+        assertThrows(IllegalStateException.class,
+                () -> aiDraftService.finalizeDraft(DRAFT_ID, request, USER_ID));
+
+        assertFalse(savedDraft.getStatus() == EmailDraft.DraftStatus.SENT);
+        assertNull(savedDraft.getSentAt());
+    }
+
+    private DraftDtos.AnalysisResponse prepareValidDraftForFinalization() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(validExtraction());
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(templateEngine.process(eq("draft"), any(Context.class))).thenReturn("<html>quote</html>");
+        when(quotePdfService.render(anyString())).thenReturn("%PDF-test".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return analysis;
     }
 
     private AiQuoteDtos.StructuredExtraction validExtraction() {
@@ -758,6 +910,55 @@ class AiDraftServiceCoverageTest {
                 originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
                 originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
                 originalWork.explanation(), List.of(line), List.of(), originalWork.assumptions());
+        return new AiQuoteDtos.StructuredExtraction(base.clientName(), List.of(work),
+                base.unmappedRequests(), base.reviewWarnings());
+    }
+
+    private AiQuoteDtos.StructuredExtraction mappedCrushedStoneClarificationExtraction() {
+        AiQuoteDtos.StructuredExtraction base = crushedStoneExtraction();
+        AiQuoteDtos.WorkProposal originalWork = base.workItems().getFirst();
+        AiQuoteDtos.LineProposal originalLine = originalWork.proposedLines().getFirst();
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                originalWork.workRef(), originalWork.description(), originalWork.explicitlyRequested(),
+                originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
+                originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
+                originalWork.explanation(),
+                List.of(new AiQuoteDtos.LineProposal(
+                        originalLine.lineRef(), catalogItem.getId(), originalLine.calculationPlan(),
+                        null, null, originalLine.explanation(), originalLine.assumptions())),
+                originalWork.missingParameters(), originalWork.assumptions(),
+                List.of(new AiQuoteDtos.ClarificationQuestionProposal(
+                        originalLine.lineRef(), "thickness",
+                        "Milyen értékkel számoljunk a(z) thickness paraméternél (m)?")));
+        return new AiQuoteDtos.StructuredExtraction(base.clientName(), List.of(work),
+                base.unmappedRequests(), base.reviewWarnings());
+    }
+
+    private AiQuoteDtos.StructuredExtraction mappedCrushedStoneEstimateExtraction() {
+        AiQuoteDtos.StructuredExtraction base = crushedStoneExtraction();
+        AiQuoteDtos.WorkProposal originalWork = base.workItems().getFirst();
+        AiQuoteDtos.LineProposal originalLine = originalWork.proposedLines().getFirst();
+        AiQuoteDtos.PlanProposal originalPlan = originalLine.calculationPlan();
+        List<AiQuoteDtos.InputProposal> inputs = originalPlan.inputs().stream()
+                .map(input -> input.id().equals("thickness")
+                        ? new AiQuoteDtos.InputProposal(
+                                "thickness", new BigDecimal("0.15"), "m", "AI_ASSUMPTION", null)
+                        : input)
+                .toList();
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                originalWork.workRef(), originalWork.description(), originalWork.explicitlyRequested(),
+                originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
+                originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
+                originalWork.explanation(),
+                List.of(new AiQuoteDtos.LineProposal(
+                        originalLine.lineRef(), catalogItem.getId(),
+                        new AiQuoteDtos.PlanProposal(inputs, originalPlan.steps(),
+                                originalPlan.outputReference(), originalPlan.reviewReasons()),
+                        null, null, originalLine.explanation(), originalLine.assumptions())),
+                originalWork.missingParameters(), originalWork.assumptions(),
+                List.of(new AiQuoteDtos.ClarificationQuestionProposal(
+                        originalLine.lineRef(), "thickness",
+                        "A rétegvastagság AI-becslésének elfogadása szükséges.")));
         return new AiQuoteDtos.StructuredExtraction(base.clientName(), List.of(work),
                 base.unmappedRequests(), base.reviewWarnings());
     }

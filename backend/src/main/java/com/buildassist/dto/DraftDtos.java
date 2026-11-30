@@ -17,7 +17,7 @@ public final class DraftDtos {
                                         String clientName, String additionalNotes, boolean includeAdditionalNotes,
                                         boolean vatRegistered, List<AiDtos.CoverageWorkItem> coverageItems,
                                         List<AiDtos.CoverageWarning> coverageWarnings, boolean analysisFresh,
-                                        boolean gmailDraftCreated, DraftQuoteSnapshot quoteSnapshot,
+                                        boolean quoteEmailSent, DraftQuoteSnapshot quoteSnapshot,
                                         CalculationStatus calculationStatus, BigDecimal netQuotePrice,
                                         String taxRegime, BigDecimal vatRate, BigDecimal vatAmount,
                                         BigDecimal grossQuotePrice, boolean taxConfigurationValid,
@@ -28,11 +28,11 @@ public final class DraftDtos {
                 String clientName, String additionalNotes, boolean includeAdditionalNotes,
                 boolean vatRegistered, List<AiDtos.CoverageWorkItem> coverageItems,
                 List<AiDtos.CoverageWarning> coverageWarnings, boolean analysisFresh,
-                boolean gmailDraftCreated, DraftQuoteSnapshot quoteSnapshot,
+                boolean quoteEmailSent, DraftQuoteSnapshot quoteSnapshot,
                 CalculationStatus calculationStatus, BigDecimal netQuotePrice) {
             this(draftId, draftBody, unmappedRequests, reviewWarnings, lineItems, clientName,
                     additionalNotes, includeAdditionalNotes, vatRegistered, coverageItems,
-                    coverageWarnings, analysisFresh, gmailDraftCreated, quoteSnapshot,
+                    coverageWarnings, analysisFresh, quoteEmailSent, quoteSnapshot,
                     calculationStatus, netQuotePrice, vatRegistered ? "VAT_REGISTERED" : "AAM",
                     null, null, null, !vatRegistered, 0);
         }
@@ -43,10 +43,10 @@ public final class DraftDtos {
                 String clientName, String additionalNotes, boolean includeAdditionalNotes,
                 boolean vatRegistered, List<AiDtos.CoverageWorkItem> coverageItems,
                 List<AiDtos.CoverageWarning> coverageWarnings, boolean analysisFresh,
-                boolean gmailDraftCreated) {
+                boolean quoteEmailSent) {
             this(draftId, draftBody, unmappedRequests, reviewWarnings, lineItems, clientName,
                     additionalNotes, includeAdditionalNotes, vatRegistered, coverageItems,
-                    coverageWarnings, analysisFresh, gmailDraftCreated, null, null, null);
+                    coverageWarnings, analysisFresh, quoteEmailSent, null, null, null);
         }
 
         public GenerateDraftResponse(Long draftId, String draftBody, List<String> unmappedRequests,
@@ -130,6 +130,12 @@ public final class DraftDtos {
     }
 
     public record AnalyzeRequest(String additionalNotes) {
+    }
+
+    public record SaveAdditionalNotesRequest(String additionalNotes) {
+    }
+
+    public record AdditionalNotesResponse(String additionalNotes) {
     }
 
     public record FinalizeDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems,
@@ -224,6 +230,23 @@ public final class DraftDtos {
     public record AddManualLineRequest(
             String name, BigDecimal quantity, String unit, BigDecimal netUnitPrice,
             com.buildassist.calculation.CatalogItemType itemType, String workId, Long expectedVersion) {
+    }
+
+    public enum ClarificationAction {
+        PROVIDE_VALUE,
+        ACCEPT_ESTIMATE,
+        SITE_VISIT_REQUIRED
+    }
+
+    public record ClarificationAnswer(
+            String clarificationId, ClarificationAction action, BigDecimal value) {
+    }
+
+    public record ResolveClarificationsRequest(
+            List<ClarificationAnswer> answers, Long expectedVersion) {
+        public ResolveClarificationsRequest {
+            answers = answers == null ? List.of() : List.copyOf(answers);
+        }
     }
 
     public record UpdateManualLineRequest(

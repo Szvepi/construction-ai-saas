@@ -23,6 +23,7 @@ import org.springframework.data.domain.PageRequest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -94,6 +95,28 @@ class EmailServiceSearchTest {
     }
 
     @Test
+    void emailDetailsReturnSavedNotesWithoutTreatingThemAsAnAnalyzedDraft() {
+        GmailConnection connection = new GmailConnection();
+        connection.setId(77L);
+        when(gmailConnectionRepository.findByUserId(5L)).thenReturn(Optional.of(connection));
+
+        Email email = new Email();
+        email.setId(42L);
+        email.setGmailConnection(connection);
+        when(emailRepository.findById(42L)).thenReturn(Optional.of(email));
+
+        EmailDraft notesDraft = new EmailDraft();
+        notesDraft.setAdditionalNotes("Telefonon egyeztetett kiegészítés");
+        when(emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(42L))
+                .thenReturn(Optional.of(notesDraft));
+
+        var response = emailService.getEmail(5L, 42L);
+
+        assertEquals("Telefonon egyeztetett kiegészítés", response.additionalNotes());
+        assertNull(response.draftEmail());
+    }
+
+    @Test
     void reviewFilterAndCounterUseAuthenticatedUsersConnection() {
         GmailConnection connection = new GmailConnection();
         connection.setId(91L);
@@ -159,6 +182,7 @@ class EmailServiceSearchTest {
         email.setCategory(EmailCategory.QUOTE_REQUEST);
         EmailDraft draft = new EmailDraft();
         draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
+        draft.setQuoteSnapshotJson("{}");
         when(gmailConnectionRepository.findByUserId(5L)).thenReturn(Optional.of(connection));
         when(emailRepository.findByGmailConnectionIdOrderByEmailReceivedAtDesc(77L))
                 .thenReturn(List.of(email));

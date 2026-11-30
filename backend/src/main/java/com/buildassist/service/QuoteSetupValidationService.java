@@ -75,8 +75,14 @@ public class QuoteSetupValidationService {
 
     private List<CatalogItem> getUsableCatalogItems(Long userId) {
         return catalogItemRepository.findAllByUserId(userId).stream()
-                .filter(item -> isUsableCatalogItem(userId, item))
+                .filter(item -> belongsToUser(item, userId) && isCatalogEligibleForAnalysis(item))
                 .toList();
+    }
+
+    private boolean isCatalogEligibleForAnalysis(CatalogItem item) {
+        return item != null && hasText(item.getName()) && item.getItemType() != null
+                && isUsablePrice(item.getNetSellingUnitPrice())
+                && hasValidCalculationConfig(item.getCalculationConfigJson());
     }
 
     private boolean isCompanyProfileComplete(CompanyProfile profile) {

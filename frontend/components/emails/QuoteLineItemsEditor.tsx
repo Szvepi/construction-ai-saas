@@ -129,7 +129,8 @@ export function QuoteLineItemsEditor({
                             candidate.workId === line?.workId);
                         const status = line?.calculationResult.status;
                         const needsApproval = item.calculationParameters?.some((parameter) =>
-                            parameter.source === "AI_ASSUMPTION" && !parameter.rejected);
+                            parameter.source === "AI_ASSUMPTION" && !parameter.rejected)
+                            || Boolean(line?.assumptions.length);
                         const expandedLine = expanded[item.lineItemId ?? String(index)] ?? false;
                         const editingThisLine = editingManual?.id === item.lineItemId ? editingManual : null;
                         const originalQuantity = line?.requiredQuantity;
@@ -153,10 +154,12 @@ export function QuoteLineItemsEditor({
                                     </div>
                                     <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                                         status === "VALID" ? "bg-emerald-50 text-emerald-800"
+                                            : status === "ESTIMATE" ? "bg-amber-50 text-amber-900"
                                             : status === "INVALID" ? "bg-rose-50 text-rose-800"
                                                 : "bg-amber-50 text-amber-900"
                                     }`}>
                                         {status === "VALID" ? "Számítás rendben"
+                                            : status === "ESTIMATE" ? "Előzetes becslés"
                                             : status === "INVALID" ? "Érvénytelen számítás"
                                                 : status === "NEEDS_INPUT" ? "Adat szükséges"
                                                     : status === "NEEDS_REVIEW" ? "Ellenőrzés szükséges"
@@ -329,13 +332,23 @@ export function QuoteLineItemsEditor({
                                     </div>
                                 )}
 
-                                {item.calculationParameters?.some((parameter) =>
-                                    parameter.source === "AI_ASSUMPTION" || parameter.value == null) && (
+                                {(item.calculationParameters?.some((parameter) =>
+                                    parameter.source === "AI_ASSUMPTION" || parameter.value == null)
+                                    || Boolean(line?.assumptions.length)) && (
                                     <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
                                         <p className="text-sm font-semibold text-amber-950">Kalkulációs adatok
                                             ellenőrzése</p>
+                                        {line?.assumptions.length ? (
+                                            <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">
+                                                {line.assumptions.map((assumption, assumptionIndex) => (
+                                                    <li key={`${item.lineItemId}-assumption-${assumptionIndex}`}>
+                                                        {assumption}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ) : null}
                                         <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                                            {item.calculationParameters.map((parameter, parameterIndex) => (
+                                            {item.calculationParameters?.map((parameter, parameterIndex) => (
                                                 <label key={parameter.id}
                                                        className="text-xs font-medium text-amber-950">
                                                     {parameterLabel(parameter.id)} ({parameter.unit})

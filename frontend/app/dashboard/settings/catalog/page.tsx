@@ -70,7 +70,7 @@ const PRESETS: Record<PresetType, { title: string; icon: string; items: PresetIt
             {name: "Gipszkarton válaszfal készítése", unit: "m2", itemType: "COMBINED"},
             {name: "Gipszkarton mennyezet készítése", unit: "m2", itemType: "COMBINED"},
             {name: "Tapétázás", unit: "m2", itemType: "LABOR"},
-            {name: "Fa nyílászárók mázolása", unit: "m2", itemType: "LABOR"},
+            {name: "Nyílászárók mázolása", unit: "m2", itemType: "LABOR"},
         ],
     },
     plumbing: {

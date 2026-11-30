@@ -42,8 +42,7 @@ public final class DraftQuotePricingService {
         List<QuoteLineItem> quoteLines = new ArrayList<>();
 
         for (DraftQuoteSnapshot.QuoteLineSnapshot line : snapshot.lineItems()) {
-            if (line.calculationResult().status()
-                    != com.buildassist.calculation.CalculationStatus.VALID) {
+            if (!hasCalculatedQuantity(line.calculationResult().status())) {
                 continue;
             }
             for (DraftQuoteSnapshot.RequirementSnapshot requirement : line.requirements()) {
@@ -99,8 +98,7 @@ public final class DraftQuotePricingService {
         Map<String, NetMoney> lineTotals = pricing.netLineTotals();
         List<DraftQuoteSnapshot.QuoteLineSnapshot> pricedLines = snapshot.lineItems().stream()
                 .map(line -> {
-                    if (line.calculationResult().status()
-                            != com.buildassist.calculation.CalculationStatus.VALID) {
+                    if (!hasCalculatedQuantity(line.calculationResult().status())) {
                         return line;
                     }
                     BigDecimal total = line.chargeable()
@@ -124,5 +122,10 @@ public final class DraftQuotePricingService {
     }
 
     public record RepricingResult(DraftQuoteSnapshot snapshot, CostCalculationResult costResult) {
+    }
+
+    private boolean hasCalculatedQuantity(com.buildassist.calculation.CalculationStatus status) {
+        return status == com.buildassist.calculation.CalculationStatus.VALID
+                || status == com.buildassist.calculation.CalculationStatus.ESTIMATE;
     }
 }

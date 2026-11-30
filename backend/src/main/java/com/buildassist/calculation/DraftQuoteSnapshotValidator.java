@@ -22,6 +22,8 @@ public final class DraftQuoteSnapshotValidator {
             return List.of("A quote snapshot requires a SHA-256 fingerprint.");
         }
         Set<String> workIds = new HashSet<>();
+        Set<String> clarificationIds = new HashSet<>();
+        Set<String> clarificationTargets = new HashSet<>();
         for (DraftQuoteSnapshot.QuoteWorkSnapshot work : snapshot.workItems()) {
             if (work == null || !validId(work.workId()) || !workIds.add(work.workId())) {
                 return List.of("Work identifiers must be present and unique.");
@@ -84,15 +86,38 @@ public final class DraftQuoteSnapshotValidator {
                     }
                 }
             }
+            for (DraftQuoteSnapshot.ClarificationSnapshot clarification : work.clarificationQuestions()) {
+                if (clarification == null || !validId(clarification.clarificationId())
+                        || !clarificationIds.add(clarification.clarificationId())
+                        || !validId(clarification.lineItemId())
+                        || !validId(clarification.parameterId())
+                        || clarification.status() == null
+                        || clarification.question() == null || clarification.question().isBlank()
+                        || clarification.question().length() > 2_000) {
+                    return List.of("A clarification question must have unique identifiers, text, and status.");
+                }
+                try {
+                    QuantityUnit.fromCode(clarification.unit());
+                } catch (IllegalArgumentException exception) {
+                    return List.of("A clarification question requires a supported input unit.");
+                }
+                String target = work.workId() + "|" + clarification.lineItemId()
+                        + "|" + clarification.parameterId();
+                if (!clarificationTargets.add(target)) {
+                    return List.of("A work item cannot contain duplicate clarification questions for one input.");
+                }
+            }
         }
 
         Set<String> lineIds = new HashSet<>();
+        Map<String, DraftQuoteSnapshot.QuoteLineSnapshot> linesById = new java.util.HashMap<>();
         Set<String> requirementIds = new HashSet<>();
         Set<String> worksWithLines = new HashSet<>();
         for (DraftQuoteSnapshot.QuoteLineSnapshot line : snapshot.lineItems()) {
             if (line == null || !validId(line.lineItemId()) || !lineIds.add(line.lineItemId())) {
                 return List.of("Quote line identifiers must be present and unique.");
             }
+            linesById.put(line.lineItemId(), line);
             if (!workIds.contains(line.workId())) {
                 return List.of("Each quote line must reference an existing work item.");
             }
@@ -151,7 +176,7 @@ public final class DraftQuoteSnapshotValidator {
                     || line.manualPriceReason().isBlank()))) {
                 return List.of("A manual unit price requires a positive amount and an audit reason.");
             }
-            if (line.calculationResult().status() == CalculationStatus.VALID) {
+            if (hasCalculatedQuantity(line.calculationResult().status())) {
                 if (line.requiredQuantity() == null || line.calculationResult().quantity() == null) {
                     return List.of("A valid calculation must retain its calculated quantity.");
                 }
@@ -215,7 +240,7 @@ public final class DraftQuoteSnapshotValidator {
                         && requirement.requiredQuantity().value().signum() < 0) {
                     return List.of("Requirement quantities cannot be negative.");
                 }
-                if (line.calculationResult().status() == CalculationStatus.VALID) {
+                if (hasCalculatedQuantity(line.calculationResult().status())) {
                     if (requirement.component() == ChargeComponent.MATERIAL
                             && requirement.allowanceAdjustedQuantity() == null) {
                         return List.of("A valid material requirement must retain its allowance-adjusted quantity.");
@@ -275,11 +300,12 @@ public final class DraftQuoteSnapshotValidator {
             if (line.calculationPlan() != null) {
                 List<String> provenanceErrors = validateInputProvenance(
                         line.calculationPlan(), line.catalogItem(), line.userOverrideLine(),
-                        line.calculationResult().status() == CalculationStatus.VALID);
+                        hasCalculatedQuantity(line.calculationResult().status()),
+                        line.assumptionsApproved());
                 if (!provenanceErrors.isEmpty()) {
                     return provenanceErrors;
                 }
-                if (line.calculationResult().status() == CalculationStatus.VALID) {
+                if (hasCalculatedQuantity(line.calculationResult().status())) {
                     List<String> operationErrors = validateOperations(
                             line.calculationPlan(), line.catalogItem());
                     if (!operationErrors.isEmpty()) {
@@ -289,6 +315,22 @@ public final class DraftQuoteSnapshotValidator {
             }
         }
         for (DraftQuoteSnapshot.QuoteWorkSnapshot work : snapshot.workItems()) {
+            for (DraftQuoteSnapshot.ClarificationSnapshot clarification : work.clarificationQuestions()) {
+                DraftQuoteSnapshot.QuoteLineSnapshot line = linesById.get(clarification.lineItemId());
+                if (line == null || !work.workId().equals(line.workId()) || line.calculationPlan() == null) {
+                    return List.of("A clarification question must reference a calculation line in its work item.");
+                }
+                CalculationInput input = line.calculationPlan().inputs().stream()
+                        .filter(candidate -> clarification.parameterId().equals(candidate.id()))
+                        .findFirst().orElse(null);
+                if (input == null || !clarification.unit().equals(input.unit())) {
+                    return List.of("A clarification question must reference an existing calculation input and unit.");
+                }
+                if (clarification.status() == DraftQuoteSnapshot.ClarificationStatus.ANSWERED
+                        && (input.value() == null || !input.approved())) {
+                    return List.of("An answered clarification requires an approved calculation input.");
+                }
+            }
             if (work.recognitionStatus() == WorkRecognitionStatus.MAPPED
                     && !worksWithLines.contains(work.workId())) {
                 return List.of("A mapped work item must have at least one directly linked quote line.");
@@ -307,7 +349,7 @@ public final class DraftQuoteSnapshotValidator {
         Set<CalculationOperation> allowed = catalogItem == null
                 || catalogItem.calculationConfig() == null
                 || catalogItem.calculationConfig().allowedCalculations().isEmpty()
-                ? Set.of(CalculationOperation.DIRECT)
+                ? Set.of(CalculationOperation.values())
                 : catalogItem.calculationConfig().allowedCalculations();
         for (CalculationStep step : plan.steps()) {
             if (step == null || step.operation() == null) {
@@ -328,7 +370,8 @@ public final class DraftQuoteSnapshotValidator {
             CalculationPlan plan,
             DraftQuoteSnapshot.CatalogItemSnapshot catalogItem,
             boolean userOverrideLine,
-            boolean strictUnits) {
+            boolean strictUnits,
+            boolean assumptionsApproved) {
         Map<String, CatalogParameterDefault> defaults = catalogItem == null
                 || catalogItem.calculationConfig() == null
                 ? java.util.Map.of() : catalogItem.calculationConfig().defaultParameters();
@@ -349,7 +392,8 @@ public final class DraftQuoteSnapshotValidator {
                     && (!input.approved() || input.evidence() == null || input.evidence().isBlank())) {
                 return List.of("A customer-provided value requires validated evidence.");
             }
-            if (input.source() == InputSource.AI_ASSUMPTION && input.approved()) {
+            if (input.source() == InputSource.AI_ASSUMPTION && input.approved()
+                    && !assumptionsApproved) {
                 return List.of("An AI assumption cannot be trusted without an explicit user decision.");
             }
             if (input.source() == InputSource.USER_OVERRIDE
@@ -395,5 +439,9 @@ public final class DraftQuoteSnapshotValidator {
 
     private boolean validId(String value) {
         return value != null && IDENTIFIER.matcher(value).matches();
+    }
+
+    private boolean hasCalculatedQuantity(CalculationStatus status) {
+        return status == CalculationStatus.VALID || status == CalculationStatus.ESTIMATE;
     }
 }

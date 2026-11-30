@@ -37,12 +37,33 @@ public final class AiQuoteDtos {
             @JsonProperty("explanation") String explanation,
             @JsonProperty("proposed_lines") List<LineProposal> proposedLines,
             @JsonProperty("missing_parameters") List<MissingParameter> missingParameters,
-            @JsonProperty("assumptions") List<String> assumptions) {
+            @JsonProperty("assumptions") List<String> assumptions,
+            @JsonProperty("clarification_questions") List<ClarificationQuestionProposal> clarificationQuestions) {
         public WorkProposal {
             proposedLines = proposedLines == null ? List.of() : List.copyOf(proposedLines);
             missingParameters = missingParameters == null ? List.of() : List.copyOf(missingParameters);
             assumptions = assumptions == null ? List.of() : List.copyOf(assumptions);
+            clarificationQuestions = clarificationQuestions == null
+                    ? List.of() : List.copyOf(clarificationQuestions);
         }
+
+        public WorkProposal(
+                String workRef, String description, Boolean explicitlyRequested, String source,
+                String sourceEvidence, BigDecimal requestedQuantity, String requestedUnit,
+                String settlementMode, String settlementEvidence, String explanation,
+                List<LineProposal> proposedLines, List<MissingParameter> missingParameters,
+                List<String> assumptions) {
+            this(workRef, description, explicitlyRequested, source, sourceEvidence, requestedQuantity,
+                    requestedUnit, settlementMode, settlementEvidence, explanation, proposedLines,
+                    missingParameters, assumptions, List.of());
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ClarificationQuestionProposal(
+            @JsonProperty("line_ref") String lineRef,
+            @JsonProperty("parameter_id") String parameterId,
+            @JsonProperty("question") String question) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

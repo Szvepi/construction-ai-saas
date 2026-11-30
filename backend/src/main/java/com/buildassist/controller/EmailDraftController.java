@@ -34,12 +34,28 @@ public class EmailDraftController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/notes/{emailId}")
+    public ResponseEntity<DraftDtos.AdditionalNotesResponse> saveAdditionalNotes(
+            @PathVariable Long emailId,
+            @RequestBody DraftDtos.SaveAdditionalNotesRequest request) {
+        return ResponseEntity.ok(aiDraftService.saveAdditionalNotes(
+                emailId, SecurityUtils.currentUserId(), request.additionalNotes()));
+    }
+
     @PostMapping("/{draftId}/save")
     public ResponseEntity<DraftDtos.GenerateDraftResponse> saveDraft(
             @PathVariable Long draftId,
             @Valid @RequestBody DraftDtos.SaveDraftRequest request) {
         DraftDtos.GenerateDraftResponse response = aiDraftService.saveDraft(draftId, request, SecurityUtils.currentUserId());
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{draftId}/clarifications")
+    public ResponseEntity<DraftDtos.GenerateDraftResponse> resolveClarifications(
+            @PathVariable Long draftId,
+            @Valid @RequestBody DraftDtos.ResolveClarificationsRequest request) {
+        return ResponseEntity.ok(aiDraftService.resolveClarifications(
+                draftId, request, SecurityUtils.currentUserId()));
     }
 
     @PostMapping("/{draftId}/lines")

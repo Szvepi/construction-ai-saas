@@ -9,7 +9,7 @@ public record DraftQuoteSnapshot(
         List<QuoteWorkSnapshot> workItems,
         List<QuoteLineSnapshot> lineItems) {
 
-    public static final int CURRENT_SCHEMA_VERSION = 4;
+    public static final int CURRENT_SCHEMA_VERSION = 6;
 
     public DraftQuoteSnapshot {
         workItems = workItems == null ? List.of() : List.copyOf(workItems);
@@ -35,12 +35,35 @@ public record DraftQuoteSnapshot(
             boolean explicitlyRequested,
             List<String> assumptions,
             List<String> missingParameters,
-            List<UnmappedLineSnapshot> unmappedLines) {
+            List<UnmappedLineSnapshot> unmappedLines,
+            List<ClarificationSnapshot> clarificationQuestions) {
 
         public QuoteWorkSnapshot {
             assumptions = assumptions == null ? List.of() : List.copyOf(assumptions);
             missingParameters = missingParameters == null ? List.of() : List.copyOf(missingParameters);
             unmappedLines = unmappedLines == null ? List.of() : List.copyOf(unmappedLines);
+            clarificationQuestions = clarificationQuestions == null
+                    ? List.of() : List.copyOf(clarificationQuestions);
+        }
+
+        public QuoteWorkSnapshot(
+                String workId,
+                String originalRequest,
+                InputSource source,
+                Quantity customerRequestedQuantity,
+                String customerRequestedUnit,
+                SettlementMode settlementMode,
+                WorkRecognitionStatus recognitionStatus,
+                Long suggestedCatalogItemId,
+                String sourceEvidence,
+                String explanation,
+                boolean explicitlyRequested,
+                List<String> assumptions,
+                List<String> missingParameters,
+                List<UnmappedLineSnapshot> unmappedLines) {
+            this(workId, originalRequest, source, customerRequestedQuantity, customerRequestedUnit,
+                    settlementMode, recognitionStatus, suggestedCatalogItemId, sourceEvidence, explanation,
+                    explicitlyRequested, assumptions, missingParameters, unmappedLines, List.of());
         }
 
         public QuoteWorkSnapshot(
@@ -59,7 +82,7 @@ public record DraftQuoteSnapshot(
                 List<String> missingParameters) {
             this(workId, originalRequest, source, customerRequestedQuantity, customerRequestedUnit,
                     settlementMode, recognitionStatus, suggestedCatalogItemId, sourceEvidence, explanation,
-                    explicitlyRequested, assumptions, missingParameters, List.of());
+                    explicitlyRequested, assumptions, missingParameters, List.of(), List.of());
         }
 
         public QuoteWorkSnapshot(
@@ -72,6 +95,21 @@ public record DraftQuoteSnapshot(
             this(workId, originalRequest, source, customerRequestedQuantity, customerRequestedUnit,
                     settlementMode, WorkRecognitionStatus.MAPPED, null, null, null, true, List.of(), List.of());
         }
+    }
+
+    public enum ClarificationStatus {
+        OPEN,
+        ANSWERED,
+        SITE_VISIT_REQUIRED
+    }
+
+    public record ClarificationSnapshot(
+            String clarificationId,
+            String lineItemId,
+            String parameterId,
+            String unit,
+            String question,
+            ClarificationStatus status) {
     }
 
     public record UnmappedLineSnapshot(

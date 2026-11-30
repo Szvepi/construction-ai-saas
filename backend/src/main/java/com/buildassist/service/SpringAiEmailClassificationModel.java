@@ -2,10 +2,15 @@ package com.buildassist.service;
 
 import com.buildassist.config.AppProperties;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
+
+import java.util.Optional;
 
 @Component
 public class SpringAiEmailClassificationModel implements EmailClassificationModel {
@@ -45,14 +50,18 @@ public class SpringAiEmailClassificationModel implements EmailClassificationMode
 
     @Override
     public ClassificationResponse classify(String emailContext) {
-        ChatClient.CallResponseSpec response = chatClient.prompt()
-                .options(OpenAiChatOptions.builder().maxTokens(maxOutputTokens).build())
+        ChatResponse chatResponse = chatClient.prompt()
+                .options(OpenAiChatOptions.builder().maxCompletionTokens(maxOutputTokens).build())
                 .system(EMAIL_CLASSIFY_PROMPT)
                 .user(emailContext)
-                .call();
-        Usage usage = response.chatResponse().getMetadata().getUsage();
+                .call()
+                .chatResponse();
+        Usage usage = chatResponse.getMetadata().getUsage();
         return new ClassificationResponse(
-                response.content(),
+                Optional.ofNullable(chatResponse.getResult())
+                        .map(Generation::getOutput)
+                        .map(AssistantMessage::getText)
+                        .orElse(null),
                 usage == null ? null : usage.getPromptTokens(),
                 usage == null ? null : usage.getCompletionTokens());
     }

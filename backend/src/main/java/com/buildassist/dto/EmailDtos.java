@@ -46,6 +46,7 @@ public final class EmailDtos {
             String classificationStatus,
             String classificationReason,
             String classificationEvidence,
+            String additionalNotes,
             DraftDtos.GenerateDraftResponse draftEmail) {
     }
 

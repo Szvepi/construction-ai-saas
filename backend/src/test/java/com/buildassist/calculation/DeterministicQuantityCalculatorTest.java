@@ -175,7 +175,7 @@ class DeterministicQuantityCalculatorTest {
     }
 
     @Test
-    void unapprovedAiAssumptionAndReviewReasonCannotProduceFinalQuantity() {
+    void unapprovedAiAssumptionAndReviewReasonProduceOnlyAnEstimate() {
         CalculationPlan unapproved = new CalculationPlan(
                 List.of(new CalculationInput("depth", new BigDecimal("0.15"), "m", InputSource.AI_ASSUMPTION, false)),
                 List.of(step("out", CalculationOperation.DIRECT, "depth")),
@@ -190,10 +190,10 @@ class DeterministicQuantityCalculatorTest {
         CalculationResult assumptionResult = calculator.calculate(unapproved);
         CalculationResult reviewResult = calculator.calculate(review);
 
-        assertEquals(CalculationStatus.NEEDS_REVIEW, assumptionResult.status());
-        assertEquals(CalculationStatus.NEEDS_REVIEW, reviewResult.status());
-        assertNull(assumptionResult.quantity());
-        assertNull(reviewResult.quantity());
+        assertEquals(CalculationStatus.ESTIMATE, assumptionResult.status());
+        assertEquals(CalculationStatus.ESTIMATE, reviewResult.status());
+        assertEquals(new BigDecimal("0.15"), assumptionResult.quantity().value());
+        assertEquals(new BigDecimal("45"), reviewResult.quantity().value());
     }
 
     @Test

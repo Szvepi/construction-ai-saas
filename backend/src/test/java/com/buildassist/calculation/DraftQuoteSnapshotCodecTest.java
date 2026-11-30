@@ -4,7 +4,9 @@ import com.buildassist.service.DraftQuoteSnapshotCodec;
 import com.buildassist.service.DraftQuoteSnapshotService;
 import com.buildassist.model.EmailDraft;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -70,6 +72,36 @@ class DraftQuoteSnapshotCodecTest {
         assertThrows(IllegalStateException.class, () ->
                 codec.decode("{\"schemaVersion\":99,\"fingerprint\":\"x\",\"workItems\":[],\"lineItems\":[]}"));
         assertThrows(IllegalStateException.class, () -> codec.decode("{invalid"));
+    }
+
+    @Test
+    void migratesVersionFiveSnapshotsAfterVerifyingTheirOriginalFingerprint() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        DraftQuoteSnapshotCodec compatibleCodec = new DraftQuoteSnapshotCodec(mapper);
+        CatalogCalculationConfig config = new CatalogCalculationConfig(
+                java.util.Set.of(CalculationOperation.DIRECT), Map.of(), Map.of(), null, null);
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "work-legacy", "45 m2 térkövezés", InputSource.CUSTOMER_EMAIL,
+                new Quantity(new BigDecimal("45"), QuantityUnit.SQUARE_METER), "m2",
+                SettlementMode.MATERIAL_AND_LABOR, WorkRecognitionStatus.MAPPED, 41L,
+                "45 m2 térkövezés", "Térkövezés", true, List.of(), List.of(), List.of());
+        DraftQuoteSnapshot current = compatibleCodec.seal(new DraftQuoteSnapshot(
+                DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, null, List.of(work),
+                List.of(line("line-legacy", "work-legacy", 41L, config))));
+        ObjectNode legacy = (ObjectNode) mapper.readTree(compatibleCodec.encode(current));
+        legacy.put("schemaVersion", 5);
+        ((ObjectNode) legacy.path("workItems").get(0)).remove("clarificationQuestions");
+        legacy.putNull("fingerprint");
+        String oldFingerprint = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(mapper.writeValueAsBytes(legacy)));
+        legacy.put("fingerprint", oldFingerprint);
+
+        DraftQuoteSnapshot migrated = compatibleCodec.decode(mapper.writeValueAsString(legacy));
+
+        assertEquals(DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, migrated.schemaVersion());
+        assertTrue(migrated.fingerprint().matches("[a-f0-9]{64}"));
+        assertEquals(work, migrated.workItems().getFirst());
+        assertEquals(current.lineItems(), migrated.lineItems());
     }
 
     @Test

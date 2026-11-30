@@ -3,7 +3,9 @@ package com.buildassist.service;
 import com.buildassist.calculation.DraftQuoteSnapshot;
 import com.buildassist.calculation.DraftQuoteSnapshotValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -46,14 +48,21 @@ public final class DraftQuoteSnapshotCodec {
             return null;
         }
         try {
-            DraftQuoteSnapshot snapshot = objectMapper.readValue(json, DraftQuoteSnapshot.class);
-            if (snapshot == null) {
+            JsonNode stored = objectMapper.readTree(json);
+            if (stored == null || !stored.isObject()) {
                 throw new IllegalStateException("The stored quote snapshot is empty.");
             }
-            if (snapshot.schemaVersion() != DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION) {
+            int storedVersion = stored.path("schemaVersion").asInt(-1);
+            DraftQuoteSnapshot snapshot;
+            if (storedVersion == 5) {
+                snapshot = migrateVersionFive((ObjectNode) stored);
+            } else if (storedVersion == DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION) {
+                snapshot = objectMapper.readValue(json, DraftQuoteSnapshot.class);
+            } else {
                 throw new IllegalStateException("Unsupported quote snapshot version.");
             }
-            if (!Objects.equals(snapshot.fingerprint(), fingerprint(snapshot))) {
+            if (storedVersion == DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION
+                    && !Objects.equals(snapshot.fingerprint(), fingerprint(snapshot))) {
                 throw new IllegalStateException("The stored quote snapshot fingerprint does not match its contents.");
             }
             List<String> validationErrors = validator.validate(snapshot);
@@ -64,6 +73,19 @@ public final class DraftQuoteSnapshotCodec {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("The stored quote snapshot is invalid.", exception);
         }
+    }
+
+    private DraftQuoteSnapshot migrateVersionFive(ObjectNode stored) throws JsonProcessingException {
+        String storedFingerprint = stored.path("fingerprint").asText(null);
+        ObjectNode legacyFingerprintInput = stored.deepCopy();
+        legacyFingerprintInput.putNull("fingerprint");
+        if (!Objects.equals(storedFingerprint, sha256(objectMapper.writeValueAsBytes(legacyFingerprintInput)))) {
+            throw new IllegalStateException("The stored quote snapshot fingerprint does not match its contents.");
+        }
+        DraftQuoteSnapshot legacy = objectMapper.treeToValue(stored, DraftQuoteSnapshot.class);
+        DraftQuoteSnapshot migrated = new DraftQuoteSnapshot(
+                DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, null, legacy.workItems(), legacy.lineItems());
+        return seal(migrated);
     }
 
     public DraftQuoteSnapshot seal(DraftQuoteSnapshot snapshot) {
@@ -78,10 +100,16 @@ public final class DraftQuoteSnapshotCodec {
         try {
             String json = objectMapper.writeValueAsString(new DraftQuoteSnapshot(
                     snapshot.schemaVersion(), null, snapshot.workItems(), snapshot.lineItems()));
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(json.getBytes(StandardCharsets.UTF_8));
-            return java.util.HexFormat.of().formatHex(digest);
+            return sha256(json.getBytes(StandardCharsets.UTF_8));
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Could not fingerprint the quote snapshot.", exception);
+        }
+    }
+
+    private String sha256(byte[] input) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(input);
+            return java.util.HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is not available.", exception);
         }
