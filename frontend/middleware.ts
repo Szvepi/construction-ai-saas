@@ -7,6 +7,9 @@ export function middleware(req: NextRequest) {
 
   // Allow Next internals, API, static files and the OAuth callback to pass through
   if (
+    pathname === "/" ||
+    pathname === "/landing-contractor.png" ||
+    pathname === "/landing-house.png" ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
     pathname.startsWith("/static") ||

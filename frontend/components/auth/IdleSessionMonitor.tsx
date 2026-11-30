@@ -27,7 +27,7 @@ export default function IdleSessionMonitor() {
     const logout = () => {
       clearToken();
       const pathname = window.location.pathname;
-      if (!pathname.startsWith("/auth")) {
+      if (pathname !== "/" && !pathname.startsWith("/auth")) {
         window.location.href = "/auth/login";
       }
     };

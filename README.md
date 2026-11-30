@@ -40,6 +40,8 @@ and restarting disables Gmail endpoints and jobs without deleting stored connect
 Re-enabling does not require a code change or database reset, but Google OAuth authorization and
 any test-user/scope restrictions still apply; revoked or expired user consent must be renewed.
 Google sign-in is not used: users always authenticate with their MIRA email/password.
+The public landing page is available at `/`; its sign-in links lead to `/auth/login`.
+The dashboard and other application pages still require authentication.
 
 Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `AUTH_EMAIL_FROM`, and
 `QUOTE_EMAIL_FROM` for verification/reset messages and quote delivery. Auth token lifetimes are
