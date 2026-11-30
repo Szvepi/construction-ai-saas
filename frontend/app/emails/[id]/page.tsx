@@ -50,7 +50,7 @@ export default function EmailDetailPage() {
         try {
             let data = await apiFetch<EmailDetail>(`/api/emails/${emailId}`);
             setBodyRefreshError(null);
-            if (!data.bodyText?.trim() && data.category !== "SPAM") {
+            if (data.source === "GMAIL" && !data.bodyText?.trim() && data.category !== "SPAM") {
                 try {
                     data = await apiFetch<EmailDetail>(`/api/emails/${emailId}/refresh-body`, {method: "POST"});
                 } catch (refreshError) {
@@ -135,7 +135,7 @@ export default function EmailDetailPage() {
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                             <path d="m15 18-6-6 6-6M9 12h11" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
                         </svg>
-                        Vissza a beérkezett levelekhez
+                        Vissza az ajánlatkérésekhez
                     </Link>
                     {hasUnsavedChanges && (
                         <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">

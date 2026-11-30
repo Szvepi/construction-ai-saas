@@ -37,6 +37,7 @@ class TokenEncryptionServiceTest {
 
     private AppProperties properties(String key) {
         AppProperties properties = new AppProperties();
+        properties.getGmail().setEnabled(true);
         properties.getEncryption().setAesKey(key);
         return properties;
     }

@@ -1,6 +1,7 @@
 package com.buildassist.service;
 
 import com.buildassist.model.GmailConnection;
+import com.buildassist.config.AppProperties;
 import com.buildassist.repository.GmailConnectionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,7 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -43,14 +44,26 @@ public class GmailTokenProvider {
     private final String clientId;
     private final String clientSecret;
 
+    @Autowired
     public GmailTokenProvider(
             GmailConnectionRepository connections,
             TokenEncryptionService encryption,
             @Qualifier("gmailRestTemplate") RestTemplate restTemplate,
             ObjectMapper objectMapper,
             Clock clock,
-            @Value("${spring.security.oauth2.client.registration.google.client-id:}") String clientId,
-            @Value("${spring.security.oauth2.client.registration.google.client-secret:}") String clientSecret) {
+            AppProperties appProperties) {
+        this(connections, encryption, restTemplate, objectMapper, clock,
+                appProperties.getGmail().getClientId(), appProperties.getGmail().getClientSecret());
+    }
+
+    public GmailTokenProvider(
+            GmailConnectionRepository connections,
+            TokenEncryptionService encryption,
+            @Qualifier("gmailRestTemplate") RestTemplate restTemplate,
+            ObjectMapper objectMapper,
+            Clock clock,
+            String clientId,
+            String clientSecret) {
         this.connections = connections;
         this.encryption = encryption;
         this.restTemplate = restTemplate;

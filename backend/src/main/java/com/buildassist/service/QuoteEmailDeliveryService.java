@@ -29,10 +29,19 @@ public class QuoteEmailDeliveryService {
             String filename,
             String clientName,
             CompanyProfile profile) throws MessagingException {
-        String subject = "Re: " + (email.getSubject() == null ? "(no subject)" : email.getSubject());
+        String recipient = email.getCustomerEmail();
+        if (recipient == null || recipient.isBlank()) {
+            recipient = email.getFromAddress();
+        }
+        if (recipient == null || recipient.isBlank()) {
+            throw new IllegalArgumentException("Az ajánlat elküldéséhez ügyfél e-mail-cím szükséges.");
+        }
+        String subject = email.getSource() == com.buildassist.model.EmailSource.MANUAL
+                ? "Árajánlat" + (email.getSubject() == null ? "" : ": " + email.getSubject())
+                : "Re: " + (email.getSubject() == null ? "(no subject)" : email.getSubject());
         mailSender.send(messageFactory.create(
                 quoteEmailProperties.getFromAddress(),
-                email.getFromAddress(),
+                recipient,
                 subject,
                 pdf,
                 filename,

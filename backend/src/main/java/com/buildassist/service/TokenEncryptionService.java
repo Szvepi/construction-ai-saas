@@ -25,13 +25,14 @@ public class TokenEncryptionService {
     public TokenEncryptionService(AppProperties appProperties) {
         String configuredKey = appProperties.getEncryption().getAesKey();
         byte[] keyBytes = configuredKey == null ? new byte[0] : configuredKey.getBytes(StandardCharsets.UTF_8);
-        if (keyBytes.length != 32) {
+        if (appProperties.getGmail().isEnabled() && keyBytes.length != 32) {
             throw new IllegalStateException("TOKEN_ENCRYPTION_KEY must be configured as exactly 32 UTF-8 bytes");
         }
-        this.key = keyBytes;
+        this.key = keyBytes.length == 32 ? keyBytes : null;
     }
 
     public String encrypt(String plaintext) {
+        requireKey();
         try {
             byte[] iv = new byte[IV_LENGTH];
             secureRandom.nextBytes(iv);
@@ -53,6 +54,7 @@ public class TokenEncryptionService {
     }
 
     public String decrypt(String ciphertext) {
+        requireKey();
         try {
             byte[] decoded = Base64.getDecoder().decode(ciphertext);
             if (decoded.length < IV_LENGTH) {
@@ -71,6 +73,12 @@ public class TokenEncryptionService {
             return new String(plain, StandardCharsets.UTF_8);
         } catch (Exception ex) {
             throw new RuntimeException("Failed to decrypt token", ex);
+        }
+    }
+
+    private void requireKey() {
+        if (key == null) {
+            throw new IllegalStateException("TOKEN_ENCRYPTION_KEY is required when the Gmail integration is enabled");
         }
     }
 }

@@ -20,11 +20,16 @@ public class JwtTokenProvider {
     }
 
     public String createToken(Long userId, String email) {
+        return createToken(userId, email, 0);
+    }
+
+    public String createToken(Long userId, String email, long tokenVersion) {
         Instant now = Instant.now();
         Instant expiry = now.plusSeconds(appProperties.getJwt().getExpiryHours() * 3600L);
         return Jwts.builder()
             .subject(String.valueOf(userId))
             .claim("email", email)
+            .claim("tokenVersion", tokenVersion)
             .issuedAt(Date.from(now))
             .expiration(Date.from(expiry))
             .signWith(signingKey())
@@ -33,6 +38,11 @@ public class JwtTokenProvider {
 
     public Long getUserId(String token) {
         return Long.parseLong(parseClaims(token).getSubject());
+    }
+
+    public long getTokenVersion(String token) {
+        Number value = (Number) parseClaims(token).get("tokenVersion");
+        return value == null ? 0 : value.longValue();
     }
 
     public boolean validateToken(String token) {

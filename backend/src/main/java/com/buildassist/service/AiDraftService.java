@@ -96,7 +96,8 @@ public class AiDraftService {
     @Transactional
     public DraftDtos.AnalysisResponse analyzeEmail(Long emailId, Long userId, String additionalNotes) {
         List<CatalogItem> catalogItems = quoteSetupValidationService.requireReady(userId);
-        Email email = emailRepository.findByIdAndGmailConnectionUserId(emailId, userId)
+        Email email = emailRepository.findByIdAndUserId(emailId, userId)
+                .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
                 .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
         EmailDraft previousDraft = emailDraftRepository
                 .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
@@ -156,7 +157,8 @@ public class AiDraftService {
     @Transactional
     public DraftDtos.AdditionalNotesResponse saveAdditionalNotes(
             Long emailId, Long userId, String additionalNotes) {
-        Email email = emailRepository.findByIdAndGmailConnectionUserId(emailId, userId)
+        Email email = emailRepository.findByIdAndUserId(emailId, userId)
+                .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
                 .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
         EmailDraft existingDraft = emailDraftRepository
                 .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
@@ -1196,6 +1198,11 @@ public class AiDraftService {
             throw new IllegalArgumentException(
                     "Az ajánlat figyelmeztetéseket tartalmaz Az e-mailes küldéshez ezek megerősítése szükséges.");
         }
+        Email quoteRequest = draft.getEmail();
+        if ((quoteRequest.getCustomerEmail() == null || quoteRequest.getCustomerEmail().isBlank())
+                && (quoteRequest.getFromAddress() == null || quoteRequest.getFromAddress().isBlank())) {
+            throw new IllegalArgumentException("Az ajánlat elküldéséhez ügyfél e-mail-cím szükséges.");
+        }
 
         String body = renderDraftHtml(draftId, snapshot, draft, userId);
         draft.setDraftBody(body);
@@ -1862,8 +1869,10 @@ public class AiDraftService {
                 : emailDraftRepository.findById(draftId))
                 .orElseThrow(() -> new IllegalArgumentException("Draft not found"));
         Email email = draft.getEmail();
-        User user = email == null || email.getGmailConnection() == null
-                ? null : email.getGmailConnection().getUser();
+        User user = email == null ? null : email.getUser();
+        if (user == null && email != null && email.getGmailConnection() != null) {
+            user = email.getGmailConnection().getUser();
+        }
         if (user == null || !Objects.equals(user.getId(), userId)) {
             throw new IllegalArgumentException("Draft not found or access denied");
         }

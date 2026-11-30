@@ -22,7 +22,8 @@ public final class EmailDtos {
             EmailDraft.DraftStatus draftStatus,
             String classificationStatus,
             String classificationReason,
-            String classificationEvidence) {
+            String classificationEvidence,
+            String source) {
     }
 
     public record EmailSearchResponse(
@@ -46,6 +47,8 @@ public final class EmailDtos {
             String classificationStatus,
             String classificationReason,
             String classificationEvidence,
+            String source,
+            String customerEmail,
             String additionalNotes,
             DraftDtos.GenerateDraftResponse draftEmail) {
     }
@@ -90,6 +93,18 @@ public final class EmailDtos {
     }
 
     public record UpdateCategoryResponse(Long id, EmailCategory category) {
+    }
+
+    public record CreateManualRequest(
+            String subject,
+            String requestText,
+            String customerEmail) {
+    }
+
+    public record UpdateRecipientRequest(String customerEmail) {
+    }
+
+    public record UpdateRecipientResponse(Long id, String customerEmail) {
     }
 
     public record ReclassificationResponse(int queued) {

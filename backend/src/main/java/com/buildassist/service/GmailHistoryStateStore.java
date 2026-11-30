@@ -258,10 +258,14 @@ public class GmailHistoryStateStore {
     }
 
     private int persistEmails(Long connectionId, List<Email> importedEmails) {
+        Long userId = connections.findById(connectionId)
+                .orElseThrow(() -> new IllegalStateException("Gmail connection not found"))
+                .getUser().getId();
         int importedCount = 0;
         for (Email email : importedEmails) {
             importedCount += emails.insertIfAbsent(
                     connectionId,
+                    userId,
                     email.getGmailMessageId(),
                     email.getSubject(),
                     email.getFromAddress(),

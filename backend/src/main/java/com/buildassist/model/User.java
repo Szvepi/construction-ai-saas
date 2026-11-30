@@ -17,11 +17,14 @@ public class User {
     @Column(nullable = false, unique = true)
     private String email;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")
     private String passwordHash;
 
     @Column(name = "is_active", nullable = false)
     private boolean active;
+
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion = 1;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();

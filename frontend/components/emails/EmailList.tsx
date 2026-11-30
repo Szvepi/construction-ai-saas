@@ -9,6 +9,7 @@ import {getSenderInitial} from "@/lib/email";
 import type {EmailSearchResponse, EmailSummary} from "@/lib/types";
 
 type Props = {
+    gmailEnabled: boolean;
     gmailConnected: boolean;
     refreshKey: number;
     onEmailUpdated?: (id: number) => void;
@@ -90,7 +91,7 @@ function totalCategoryCount(response: EmailSearchResponse): number {
     return Object.values(response.categoryCounts ?? {}).reduce((sum, count) => sum + count, 0);
 }
 
-export function EmailList({gmailConnected, refreshKey, onEmailUpdated}: Props) {
+export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpdated}: Props) {
     const router = useRouter();
     const [searchState, setSearchState] = useState<SearchState>({
         q: "", category: "", draftStatus: "", page: 0, size: PAGE_SIZE, direction: "desc",
@@ -287,7 +288,7 @@ export function EmailList({gmailConnected, refreshKey, onEmailUpdated}: Props) {
                             className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10"
                         />
                     </label>
-                    <button
+                    {gmailEnabled && <button
                         type="button"
                         onClick={() => updateSearchState({...searchState, direction: searchState.direction === "desc" ? "asc" : "desc", page: 0})}
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
@@ -296,7 +297,7 @@ export function EmailList({gmailConnected, refreshKey, onEmailUpdated}: Props) {
                             <path d="M8 6v12m0 0-3-3m3 3 3-3M16 18V6m0 0-3 3m3-3 3 3" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
                         </svg>
                         {searchState.direction === "desc" ? "Legújabb elöl" : "Legrégebbi elöl"}
-                    </button>
+                    </button>}
                     <button
                         type="button"
                         onClick={() => void handleReclassify()}
@@ -312,7 +313,7 @@ export function EmailList({gmailConnected, refreshKey, onEmailUpdated}: Props) {
                         {classificationMessage}
                     </p>
                 )}
-                {!gmailConnected && (
+                {gmailEnabled && !gmailConnected && (
                     <div className="mx-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-6">
                         Kapcsold össze a Gmail-fiókodat a levelek megjelenítéséhez.
                     </div>
@@ -340,10 +341,12 @@ export function EmailList({gmailConnected, refreshKey, onEmailUpdated}: Props) {
                                 </svg>
                             </div>
                             <h2 className="text-sm font-semibold text-slate-900">
-                                {!gmailConnected ? "Nincs csatlakoztatott Gmail-fiók" : searchState.q ? "Nincs találat" : "Itt még nincsenek levelek"}
+                                {gmailEnabled && !gmailConnected
+                                    ? "Nincs csatlakoztatott Gmail-fiók"
+                                    : searchState.q ? "Nincs találat" : "Itt még nincsenek ajánlatkérések"}
                             </h2>
                             <p className="mt-1 max-w-sm text-sm text-slate-500">
-                                {!gmailConnected
+                                {gmailEnabled && !gmailConnected
                                     ? "A Gmail-kapcsolat létrehozása után itt jelennek meg az ajánlatkérések."
                                     : searchState.q
                                         ? "Próbálj más keresőkifejezést vagy válassz egy másik kategóriát."

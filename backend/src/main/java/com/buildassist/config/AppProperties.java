@@ -15,6 +15,7 @@ public class AppProperties {
     private final QuoteEmail quoteEmail = new QuoteEmail();
     private final EmailClassification emailClassification = new EmailClassification();
     private final OpenAi openAi = new OpenAi();
+    private final Auth auth = new Auth();
     private String frontendUrl;
 
     @Data
@@ -35,6 +36,8 @@ public class AppProperties {
 
     @Data
     public static class Gmail {
+        private boolean enabled;
+        private boolean syncEnabled = true;
         private String clientId;
         private String clientSecret;
         private String redirectUri;
@@ -54,6 +57,13 @@ public class AppProperties {
         private int historyQuotaUnits = 2;
         private int profileQuotaUnits = 1;
         private int draftCreateQuotaUnits = 10;
+    }
+
+    @Data
+    public static class Auth {
+        private String fromAddress = "noreply@mira.hu";
+        private int verificationTokenHours = 24;
+        private int passwordResetTokenMinutes = 60;
     }
 
     @Data

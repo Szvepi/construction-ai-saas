@@ -9,6 +9,7 @@ export type EmailSummary = {
   classificationStatus: "PENDING" | "RETRY" | "PROCESSING" | "CLASSIFIED" | "REVIEW" | "FAILED" | "LEGACY";
   classificationReason: string | null;
   classificationEvidence: string | null;
+  source: "GMAIL" | "MANUAL";
 };
 
 export type EmailSearchResponse = {
@@ -23,8 +24,13 @@ export type EmailSearchResponse = {
 
 export type EmailDetail = EmailSummary & {
   bodyText: string;
+  customerEmail: string | null;
   additionalNotes: string | null;
   draftEmail?: GenerateDraftResponse | null;
+};
+
+export type AppFeatures = {
+  gmailEnabled: boolean;
 };
 
 export type GmailStatus = {

@@ -42,18 +42,22 @@ export function EmailSourcePanel({email}: Props) {
                 </h1>
                 <div className="mt-4 flex min-w-0 items-center gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-700">
-                        {getSenderInitial(email.fromAddress)}
+                        {getSenderInitial(email.customerEmail ?? email.fromAddress)}
                     </div>
                     <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-900">
-                            {email.fromAddress || "Ismeretlen feladó"}
+                            {email.customerEmail ?? email.fromAddress ?? "Ismeretlen feladó"}
                         </p>
-                        <p className="text-xs text-slate-500">Eredeti e-mail</p>
+                        <p className="text-xs text-slate-500">
+                            {email.source === "GMAIL" ? "Eredeti e-mail" : "Kézzel rögzített kérés"}
+                        </p>
                     </div>
                 </div>
             </div>
             <div className="p-5 sm:p-6 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Levél tartalma</h2>
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {email.source === "GMAIL" ? "Levél tartalma" : "Ajánlatkérés szövege"}
+                </h2>
                 <div className="mt-3 max-h-[min(68vh,800px)] overflow-y-auto overscroll-contain xl:max-h-none xl:overflow-visible">
                     <pre className="max-w-full whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
                         {email.bodyText || "A levél nem tartalmaz megjeleníthető szöveget."}

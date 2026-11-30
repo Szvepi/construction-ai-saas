@@ -4,6 +4,7 @@ import com.buildassist.model.EmailCategory;
 import com.buildassist.model.Email;
 import com.buildassist.model.EmailDraft;
 import com.buildassist.model.GmailConnection;
+import com.buildassist.model.EmailSource;
 import com.buildassist.repository.EmailDraftRepository;
 import com.buildassist.repository.EmailRepository;
 import com.buildassist.repository.GmailConnectionRepository;
@@ -55,16 +56,13 @@ class EmailServiceSearchTest {
     }
 
     @Test
-    void searchUsesAuthenticatedUsersConnectionAndEscapesSearchWildcards() {
-        GmailConnection connection = new GmailConnection();
-        connection.setId(77L);
-        when(gmailConnectionRepository.findByUserId(5L)).thenReturn(Optional.of(connection));
-        when(emailRepository.searchEmailsAscending(eq(77L), eq("%a!!b!%!_%"), eq("QUOTE_REQUEST"),
+    void searchUsesAuthenticatedUserIdAndEscapesSearchWildcards() {
+        when(emailRepository.searchEmailsAscending(eq(5L), eq("%a!!b!%!_%"), eq("QUOTE_REQUEST"),
                 eq("PENDING_REVIEW"), any()))
                 .thenReturn(Page.empty(PageRequest.of(0, 25)));
-        when(emailRepository.countSearchEmailsByCategory(77L, "%a!!b!%!_%"))
+        when(emailRepository.countSearchEmailsByCategory(5L, "%a!!b!%!_%"))
                 .thenReturn(List.of());
-        when(emailRepository.countReviewEmails(77L, "%a!!b!%!_%")).thenReturn(3L);
+        when(emailRepository.countReviewEmails(5L, "%a!!b!%!_%")).thenReturn(3L);
 
         var response = emailService.searchEmails(
                 5L, " A!B%_ ", EmailCategory.QUOTE_REQUEST,
@@ -74,36 +72,34 @@ class EmailServiceSearchTest {
         assertEquals(0, response.categoryCounts().get(EmailCategory.QUOTE_REQUEST));
         assertEquals(5, response.categoryCounts().size());
         assertEquals(3, response.reviewCount());
-        verify(gmailConnectionRepository).findByUserId(5L);
-        verify(emailRepository).searchEmailsAscending(eq(77L), any(), any(), any(), any());
+        verify(emailRepository).searchEmailsAscending(eq(5L), any(), any(), any(), any());
         verify(emailDraftRepository, never()).findTopByEmailIdOrderByCreatedAtDesc(any());
     }
 
     @Test
-    void noGmailConnectionReturnsAnEmptyPageWithoutRunningEmailQueries() {
-        when(gmailConnectionRepository.findByUserId(8L)).thenReturn(Optional.empty());
+    void searchRunsWithoutAGmailConnection() {
+        when(emailRepository.searchEmailsDescending(eq(8L), eq(null), eq(null), eq(null), any()))
+                .thenReturn(Page.empty(PageRequest.of(2, 25)));
+        when(emailRepository.countSearchEmailsByCategory(8L, null)).thenReturn(List.of());
+        when(emailRepository.countReviewEmails(8L, null)).thenReturn(0L);
 
         var response = emailService.searchEmails(8L, null, null, null, 2, 25, "desc");
 
         assertEquals(2, response.page());
         assertEquals(25, response.size());
         assertEquals(0, response.totalElements());
-        verify(emailRepository, never()).searchEmailsAscending(any(), any(), any(), any(), any());
-        verify(emailRepository, never()).searchEmailsDescending(any(), any(), any(), any(), any());
-        verify(emailRepository, never()).countSearchEmailsByCategory(any(), any());
-        verify(emailRepository, never()).countReviewEmails(any(), any());
+        verify(emailRepository).searchEmailsDescending(eq(8L), eq(null), eq(null), eq(null), any());
     }
 
     @Test
     void emailDetailsReturnSavedNotesWithoutTreatingThemAsAnAnalyzedDraft() {
         GmailConnection connection = new GmailConnection();
         connection.setId(77L);
-        when(gmailConnectionRepository.findByUserId(5L)).thenReturn(Optional.of(connection));
-
         Email email = new Email();
         email.setId(42L);
         email.setGmailConnection(connection);
-        when(emailRepository.findById(42L)).thenReturn(Optional.of(email));
+        email.setSource(EmailSource.GMAIL);
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
 
         EmailDraft notesDraft = new EmailDraft();
         notesDraft.setAdditionalNotes("Telefonon egyeztetett kiegészítés");
@@ -117,27 +113,22 @@ class EmailServiceSearchTest {
     }
 
     @Test
-    void reviewFilterAndCounterUseAuthenticatedUsersConnection() {
-        GmailConnection connection = new GmailConnection();
-        connection.setId(91L);
-        when(gmailConnectionRepository.findByUserId(14L)).thenReturn(Optional.of(connection));
-        when(emailRepository.searchEmailsDescending(eq(91L), eq("%roof%"),
+    void reviewFilterAndCounterUseAuthenticatedUserId() {
+        when(emailRepository.searchEmailsDescending(eq(14L), eq("%roof%"),
                 eq(null), eq("REVIEW"), any()))
                 .thenReturn(Page.empty(PageRequest.of(0, 25)));
-        when(emailRepository.countSearchEmailsByCategory(91L, "%roof%")).thenReturn(List.of());
-        when(emailRepository.countReviewEmails(91L, "%roof%")).thenReturn(2L);
+        when(emailRepository.countSearchEmailsByCategory(14L, "%roof%")).thenReturn(List.of());
+        when(emailRepository.countReviewEmails(14L, "%roof%")).thenReturn(2L);
 
         var response = emailService.searchEmails(14L, "roof", null, "REVIEW", 0, 25, "desc");
 
         assertEquals(2, response.reviewCount());
-        verify(emailRepository).searchEmailsDescending(91L, "%roof%", null, "REVIEW", PageRequest.of(0, 25));
-        verify(emailRepository).countReviewEmails(91L, "%roof%");
+        verify(emailRepository).searchEmailsDescending(14L, "%roof%", null, "REVIEW", PageRequest.of(0, 25));
+        verify(emailRepository).countReviewEmails(14L, "%roof%");
     }
 
     @Test
     void mapsNativeSearchInstantToUtcOffsetDateTime() {
-        GmailConnection connection = new GmailConnection();
-        connection.setId(63L);
         EmailRepository.SearchRow row = org.mockito.Mockito.mock(EmailRepository.SearchRow.class);
         Instant receivedAt = Instant.parse("2026-10-22T14:15:16Z");
         when(row.getId()).thenReturn(22L);
@@ -146,11 +137,11 @@ class EmailServiceSearchTest {
         when(row.getReceivedAt()).thenReturn(receivedAt);
         when(row.getReplied()).thenReturn(false);
         when(row.getCategory()).thenReturn("SPAM");
-        when(emailRepository.searchEmailsDescending(eq(63L), any(), eq("SPAM"), eq(null), any()))
+        when(row.getSource()).thenReturn("GMAIL");
+        when(emailRepository.searchEmailsDescending(eq(9L), any(), eq("SPAM"), eq(null), any()))
                 .thenReturn(new PageImpl<>(List.of(row), PageRequest.of(0, 25), 1));
-        when(gmailConnectionRepository.findByUserId(9L)).thenReturn(Optional.of(connection));
-        when(emailRepository.countSearchEmailsByCategory(63L, null)).thenReturn(List.of());
-        when(emailRepository.countReviewEmails(63L, null)).thenReturn(0L);
+        when(emailRepository.countSearchEmailsByCategory(9L, null)).thenReturn(List.of());
+        when(emailRepository.countReviewEmails(9L, null)).thenReturn(0L);
 
         var response = emailService.searchEmails(9L, null, EmailCategory.SPAM, null, 0, 25, "desc");
 
@@ -171,20 +162,18 @@ class EmailServiceSearchTest {
     }
 
     @Test
-    void legacyListApiStillReturnsItsExistingSummaryShape() {
-        GmailConnection connection = new GmailConnection();
-        connection.setId(77L);
+    void listReturnsOwnedSummaryRowsWithoutGmailConnection() {
         Email email = new Email();
         email.setId(12L);
         email.setSubject("Legacy inbox item");
         email.setFromAddress("sender@example.com");
         email.setEmailReceivedAt(OffsetDateTime.of(2026, 10, 20, 10, 0, 0, 0, ZoneOffset.UTC));
         email.setCategory(EmailCategory.QUOTE_REQUEST);
+        email.setSource(EmailSource.GMAIL);
         EmailDraft draft = new EmailDraft();
         draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
         draft.setQuoteSnapshotJson("{}");
-        when(gmailConnectionRepository.findByUserId(5L)).thenReturn(Optional.of(connection));
-        when(emailRepository.findByGmailConnectionIdOrderByEmailReceivedAtDesc(77L))
+        when(emailRepository.findByUserIdOrderByEmailReceivedAtDescIdDesc(5L))
                 .thenReturn(List.of(email));
         when(emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(12L))
                 .thenReturn(Optional.of(draft));

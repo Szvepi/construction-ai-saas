@@ -12,6 +12,7 @@ import com.buildassist.security.SecurityUtils;
 import com.buildassist.service.EmailClassificationService;
 import com.buildassist.service.EmailService;
 import com.buildassist.service.GmailInboxSyncService;
+import com.buildassist.service.GmailFeatureGate;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,14 +32,17 @@ public class EmailController {
     private final EmailService emailService;
     private final GmailInboxSyncService gmailInboxSyncService;
     private final EmailClassificationService emailClassificationService;
+    private final GmailFeatureGate gmailFeatureGate;
 
     public EmailController(
             EmailService emailService,
             GmailInboxSyncService gmailInboxSyncService,
-            EmailClassificationService emailClassificationService) {
+            EmailClassificationService emailClassificationService,
+            GmailFeatureGate gmailFeatureGate) {
         this.emailService = emailService;
         this.gmailInboxSyncService = gmailInboxSyncService;
         this.emailClassificationService = emailClassificationService;
+        this.gmailFeatureGate = gmailFeatureGate;
     }
 
     @GetMapping
@@ -63,8 +67,20 @@ public class EmailController {
         return emailService.getEmail(SecurityUtils.currentUserId(), id);
     }
 
+    @PostMapping("/manual")
+    public EmailSummaryResponse createManual(@RequestBody EmailDtos.CreateManualRequest request) {
+        return emailService.createManualRequest(SecurityUtils.currentUserId(), request);
+    }
+
+    @PatchMapping("/{id}/recipient")
+    public EmailDtos.UpdateRecipientResponse updateRecipient(
+            @PathVariable Long id, @RequestBody EmailDtos.UpdateRecipientRequest request) {
+        return emailService.updateRecipient(SecurityUtils.currentUserId(), id, request.customerEmail());
+    }
+
     @PostMapping("/{id}/refresh-body")
     public EmailDetailResponse refreshBody(@PathVariable Long id) {
+        gmailFeatureGate.requireEnabled();
         Long userId = SecurityUtils.currentUserId();
         gmailInboxSyncService.refreshEmailBody(userId, id);
         return emailService.getEmail(userId, id);
@@ -72,11 +88,13 @@ public class EmailController {
 
     @PostMapping("/refresh")
     public RefreshEmailsResponse refresh() {
+        gmailFeatureGate.requireEnabled();
         return gmailInboxSyncService.refresh(SecurityUtils.currentUserId());
     }
 
     @PostMapping("/backfill")
     public BackfillResponse backfill() {
+        gmailFeatureGate.requireEnabled();
         return gmailInboxSyncService.backfill(SecurityUtils.currentUserId());
     }
 
@@ -90,6 +108,7 @@ public class EmailController {
     @PostMapping("/reclassify")
     public ReclassificationResponse reclassify(
             @RequestParam(defaultValue = "100") int limit) {
+        gmailFeatureGate.requireEnabled();
         return new ReclassificationResponse(
                 emailClassificationService.enqueueReclassification(SecurityUtils.currentUserId(), limit));
     }

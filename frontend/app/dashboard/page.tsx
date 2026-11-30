@@ -5,7 +5,7 @@ import Link from "next/link";
 import {useRouter} from "next/navigation";
 import {ApiError, apiFetch} from "@/lib/api";
 import {isAuthenticated} from "@/lib/auth";
-import type {EmailSummary, GmailStatus, QuoteSetupStatus} from "@/lib/types";
+import type {AppFeatures, EmailSummary, GmailStatus, QuoteSetupStatus} from "@/lib/types";
 import {DashboardLayout} from "@/components/layout/DashboardLayout";
 import {Button} from "@/components/ui/Button";
 
@@ -23,6 +23,7 @@ export default function DashboardPage() {
     const started = useRef(false);
     const [emails, setEmails] = useState<EmailSummary[]>([]);
     const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
+    const [gmailEnabled, setGmailEnabled] = useState(false);
     const [quoteSetup, setQuoteSetup] = useState<QuoteSetupStatus | null>(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -35,8 +36,12 @@ export default function DashboardPage() {
     const loadDashboard = useCallback(async () => {
         setError(null);
         try {
+            const features = await apiFetch<AppFeatures>("/api/features");
+            setGmailEnabled(features.gmailEnabled);
             const [status, setup, syncedEmails] = await Promise.all([
-                apiFetch<GmailStatus>("/api/gmail/status"),
+                features.gmailEnabled
+                    ? apiFetch<GmailStatus>("/api/gmail/status")
+                    : Promise.resolve(null),
                 apiFetch<QuoteSetupStatus>("/api/quote-setup"),
                 apiFetch<EmailSummary[]>("/api/emails"),
             ]);
@@ -45,7 +50,7 @@ export default function DashboardPage() {
             setEmails(syncedEmails);
             setLoading(false);
 
-            if (status.connected) {
+            if (status?.connected) {
                 setRefreshing(true);
                 try {
                     const sync = await apiFetch<{
@@ -71,7 +76,7 @@ export default function DashboardPage() {
                 }
             }
 
-            if (status.connected) {
+            if (status?.connected) {
                 setEmails(await apiFetch<EmailSummary[]>("/api/emails"));
             }
         } catch (err) {
@@ -162,7 +167,7 @@ export default function DashboardPage() {
                     </Link>
                 </section>
 
-                <section
+                {gmailEnabled && <section
                     aria-label="Gmail-kapcsolat"
                     className={`flex min-w-0 flex-col gap-2 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
                         gmailStatus?.connected
@@ -215,17 +220,17 @@ export default function DashboardPage() {
                             {gmailStatus?.reconnectRequired ? "Gmail újracsatlakoztatása" : "Gmail csatlakoztatása"}
                         </Button>
                     )}
-                </section>
+                </section>}
 
-                {connectResultMessage && (
+                {gmailEnabled && connectResultMessage && (
                     <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                         {connectResultMessage}
                     </p>
                 )}
-                {refreshing && (
+                {gmailEnabled && refreshing && (
                     <p className="sr-only" role="status">Ajánlatkérések frissítése a Gmailből…</p>
                 )}
-                {syncMessage && (
+                {gmailEnabled && syncMessage && (
                     <p role={syncReconnectRequired ? "alert" : "status"} className={`rounded-xl border px-4 py-3 text-sm ${syncReconnectRequired ? "border-rose-200 bg-rose-50 text-rose-900" : syncWaiting ? "border-amber-200 bg-amber-50 text-amber-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}>
                         {syncMessage}
                     </p>
@@ -254,7 +259,7 @@ export default function DashboardPage() {
                         <section className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3" aria-label="Ajánlatkészítési statisztikák">
                             <StatCard
                                 label="Ajánlatkérés"
-                                detail="Szinkronizált levelek"
+                                detail="Rögzített és szinkronizált kérések"
                                 value={quoteRequests}
                                 href="/dashboard/emails?category=QUOTE_REQUEST"
                                 icon="M3 5.5h14v9H3zM3.5 6 10 11l6.5-5"
@@ -302,14 +307,18 @@ export default function DashboardPage() {
                                         </span>
                                         <p className="mt-3 text-sm font-semibold text-slate-800">
                                             {emails.length === 0
-                                                ? gmailStatus?.connected
-                                                    ? "Még nincs szinkronizált ajánlatkérés."
-                                                    : "Csatlakoztasd a Gmailt az ajánlatkérések megtekintéséhez."
+                                                ? gmailEnabled
+                                                    ? gmailStatus?.connected
+                                                        ? "Még nincs szinkronizált ajánlatkérés."
+                                                        : "Csatlakoztasd a Gmailt, vagy rögzíts kézzel egy kérést."
+                                                    : "Még nincs rögzített ajánlatkérés."
                                                 : "Nincs feldolgozásra váró ajánlatkérés."}
                                         </p>
                                         <p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">
                                             {emails.length === 0
-                                                ? "A beérkező ajánlatkérések a Gmail szinkronizálása után jelennek meg itt."
+                                                ? gmailEnabled
+                                                    ? "A beérkező kérések Gmail-szinkron után vagy kézi rögzítéssel jelennek meg itt."
+                                                    : "Új ajánlatkérést a kezelőfelületen rögzíthetsz."
                                                 : "Az aktuálisan betöltött ajánlatkérések között nincs piszkozat vagy ellenőrzést igénylő tétel."}
                                         </p>
                                     </div>

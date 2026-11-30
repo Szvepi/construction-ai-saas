@@ -4,7 +4,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {useRouter} from "next/navigation";
 import {ApiError, apiFetch} from "@/lib/api";
 import {isAuthenticated} from "@/lib/auth";
-import type {GmailStatus} from "@/lib/types";
+import type {AppFeatures, GmailStatus} from "@/lib/types";
 import {DashboardLayout} from "@/components/layout/DashboardLayout";
 import {EmailList} from "@/components/emails/EmailList";
 import {GmailConnectBanner} from "@/components/emails/GmailConnectBanner";
@@ -23,6 +23,13 @@ type RefreshStatus =
 export default function DashboardPage() {
     const router = useRouter();
     const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
+    const [gmailEnabled, setGmailEnabled] = useState(false);
+    const [showManualForm, setShowManualForm] = useState(false);
+    const [manualSubject, setManualSubject] = useState("");
+    const [manualText, setManualText] = useState("");
+    const [manualRecipient, setManualRecipient] = useState("");
+    const [manualError, setManualError] = useState<string | null>(null);
+    const [creatingManual, setCreatingManual] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -35,7 +42,11 @@ export default function DashboardPage() {
 
     const loadData = useCallback(async () => {
         try {
-            const status = await apiFetch<GmailStatus>("/api/gmail/status");
+            const features = await apiFetch<AppFeatures>("/api/features");
+            setGmailEnabled(features.gmailEnabled);
+            const status = features.gmailEnabled
+                ? await apiFetch<GmailStatus>("/api/gmail/status")
+                : null;
             setGmailStatus(status);
             return status;
         } catch (err) {
@@ -164,29 +175,87 @@ export default function DashboardPage() {
         }
     }
 
+    async function createManualRequest(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        setManualError(null);
+        setCreatingManual(true);
+        try {
+            const created = await apiFetch<{id: number}>("/api/emails/manual", {
+                method: "POST",
+                body: {
+                    subject: manualSubject,
+                    requestText: manualText,
+                    customerEmail: manualRecipient,
+                },
+            });
+            router.push(`/emails/${created.id}`);
+        } catch (err) {
+            setManualError(err instanceof ApiError ? err.message : "Az ajánlatkérés mentése sikertelen.");
+        } finally {
+            setCreatingManual(false);
+        }
+    }
+
     return (
         <DashboardLayout>
             <main className="mx-auto max-w-[1320px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-                <GmailConnectBanner
+                {gmailEnabled && <GmailConnectBanner
                     status={gmailStatus}
                     onConnect={handleConnect}
-                />
+                />}
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Beérkezett levelek</h1>
-                        <p className="mt-1 text-sm text-slate-500">Keresd és kezeld a beérkező ajánlatkéréseket.</p>
+                        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Ajánlatkérések</h1>
+                        <p className="mt-1 text-sm text-slate-500">Rögzíts kézzel kérést, vagy kezeld a beérkező ajánlatkéréseket.</p>
                     </div>
                     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-                        <Button
+                        <Button onClick={() => setShowManualForm((open) => !open)} className="w-full sm:w-auto">
+                            Új ajánlatkérés
+                        </Button>
+                        {gmailEnabled && <Button
                             variant="secondary"
                             onClick={handleRefresh}
                             disabled={refreshing || !gmailStatus?.connected}
                             className="w-full sm:w-auto"
                         >
                             {refreshing ? "Frissítés…" : "E-mailek frissítése"}
-                        </Button>
+                        </Button>}
                     </div>
                 </div>
+                {showManualForm && (
+                    <form onSubmit={createManualRequest}
+                          className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                        <div>
+                            <h2 className="font-semibold text-slate-900">Új kézi ajánlatkérés</h2>
+                            <p className="mt-1 text-sm text-slate-600">Másold be az ügyfél kérését; az e-mail-cím később, küldés előtt is megadható.</p>
+                        </div>
+                        <label className="block text-sm font-medium text-slate-700">
+                            Tárgy (nem kötelező)
+                            <input value={manualSubject} onChange={(event) => setManualSubject(event.target.value)}
+                                   maxLength={500}
+                                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
+                        </label>
+                        <label className="block text-sm font-medium text-slate-700">
+                            Ügyfél e-mail-címe (nem kötelező)
+                            <input type="email" value={manualRecipient} onChange={(event) => setManualRecipient(event.target.value)}
+                                   maxLength={255}
+                                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
+                        </label>
+                        <label className="block text-sm font-medium text-slate-700">
+                            Ajánlatkérés szövege
+                            <textarea required value={manualText} onChange={(event) => setManualText(event.target.value)}
+                                      maxLength={50000} rows={8}
+                                      className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
+                        </label>
+                        {manualError && <p role="alert" className="text-sm text-rose-700">{manualError}</p>}
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="secondary" onClick={() => setShowManualForm(false)}>Mégse</Button>
+                            <Button type="submit" disabled={creatingManual || !manualText.trim()}>
+                                {creatingManual ? "Mentés…" : "Kérés mentése"}
+                            </Button>
+                        </div>
+                    </form>
+                )}
                 {error && <p className="text-sm text-red-600">{error}</p>}
                 {refreshMessage && (
                     <p role="status" className={`rounded-xl border px-4 py-3 text-sm ${
@@ -226,6 +295,7 @@ export default function DashboardPage() {
                     <div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white"/>
                 ) : (
                     <EmailList
+                        gmailEnabled={gmailEnabled}
                         gmailConnected={Boolean(gmailStatus?.connected)}
                         refreshKey={emailRefreshKey}
                         onEmailUpdated={() => setEmailRefreshKey((current) => current + 1)}

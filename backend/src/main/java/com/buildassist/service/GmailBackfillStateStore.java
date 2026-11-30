@@ -115,6 +115,7 @@ public class GmailBackfillStateStore {
         for (Email email : emails) {
             importedCount += emailRepository.insertIfAbsent(
                     connectionId,
+                    connection.getUser().getId(),
                     email.getGmailMessageId(),
                     email.getSubject(),
                     email.getFromAddress(),

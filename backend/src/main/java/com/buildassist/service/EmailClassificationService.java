@@ -44,6 +44,7 @@ public class EmailClassificationService {
     private final JdbcTemplate jdbcTemplate;
     private final TaskExecutor executor;
     private final TransactionTemplate transactions;
+    private final boolean gmailEnabled;
 
     public EmailClassificationService(
             EmailRepository emails,
@@ -61,6 +62,7 @@ public class EmailClassificationService {
         this.model = model;
         this.budgets = budgets;
         this.properties = appProperties.getEmailClassification();
+        this.gmailEnabled = appProperties.getGmail().isEnabled();
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.jdbcTemplate = jdbcTemplate;
@@ -79,6 +81,10 @@ public class EmailClassificationService {
 
     @Transactional
     public int enqueueReclassification(Long userId, int requestedLimit) {
+        if (!gmailEnabled) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "A Gmail-integráció jelenleg nem érhető el.");
+        }
         int maxLimit = properties.getMaxReclassificationBatch();
         if (requestedLimit < 1 || requestedLimit > maxLimit) {
             throw new IllegalArgumentException("limit must be between 1 and " + maxLimit);
@@ -112,7 +118,7 @@ public class EmailClassificationService {
 
     @Scheduled(fixedDelayString = "${app.email-classification.poll-interval-ms:30000}")
     public void classifyDueEmails() {
-        if (!properties.isEnabled()) {
+        if (!gmailEnabled || !properties.isEnabled()) {
             return;
         }
         int claimed = 0;
@@ -132,7 +138,7 @@ public class EmailClassificationService {
 
     @Scheduled(fixedDelayString = "${app.email-classification.metrics-interval-ms:300000}")
     public void logClassificationMetrics() {
-        if (!properties.isEnabled()) {
+        if (!gmailEnabled || !properties.isEnabled()) {
             return;
         }
         Date budgetDate = Date.valueOf(budgets.currentBudgetDate());

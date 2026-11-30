@@ -69,6 +69,7 @@ export function DraftPanel({
     const router = useRouter();
     const [draftId, setDraftId] = useState<number | null>(null);
     const [clientName, setClientName] = useState("");
+    const [recipientEmail, setRecipientEmail] = useState(email?.customerEmail ?? "");
     const [additionalNotes, setAdditionalNotes] = useState("");
     const [includeAdditionalNotes, setIncludeAdditionalNotes] = useState(true);
     const [vatRegistered, setVatRegistered] = useState(false);
@@ -795,7 +796,20 @@ export function DraftPanel({
 
     async function sendQuoteEmail() {
         if (!draftId || busyAction !== null) return;
+        if (!recipientEmail.trim()) {
+            setError("Az ajánlat elküldéséhez add meg az ügyfél e-mail-címét.");
+            return;
+        }
         if (isDirty && !window.confirm("Az e-mail elküldése elmenti az aktuális ajánlatot. Folytatod?")) {
+            return;
+        }
+        try {
+            await apiFetch(`/api/emails/${emailId}/recipient`, {
+                method: "PATCH",
+                body: {customerEmail: recipientEmail},
+            });
+        } catch (err) {
+            setError(err instanceof ApiError ? err.message : "Az ügyfél e-mail-címének mentése sikertelen.");
             return;
         }
         const saved = await save();
@@ -850,6 +864,26 @@ export function DraftPanel({
                     Legfrissebb ajánlat betöltése
                 </button>
             )}
+
+            <label className="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800">
+                Ajánlat címzettje
+                <input type="email" required maxLength={255} value={recipientEmail}
+                       onChange={(event) => setRecipientEmail(event.target.value)}
+                       onBlur={() => {
+                           if (recipientEmail.trim()) {
+                               void apiFetch(`/api/emails/${emailId}/recipient`, {
+                                   method: "PATCH",
+                                   body: {customerEmail: recipientEmail},
+                               }).catch((err: unknown) => setError(
+                                   err instanceof ApiError ? err.message : "Az e-mail-cím mentése sikertelen.",
+                               ));
+                           }
+                       }}
+                       className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"/>
+                <span className="mt-1 block text-xs font-normal text-slate-500">
+                    A kiküldés a MIRA központi e-mail-címéről történik.
+                </span>
+            </label>
 
             {busyAction && (
                 <p role="status" aria-busy={busyAction === "analyze"}

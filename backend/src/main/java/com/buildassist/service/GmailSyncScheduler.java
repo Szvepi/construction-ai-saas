@@ -15,7 +15,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(prefix = "app.gmail", name = "sync-enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "app.gmail", name = {"enabled", "sync-enabled"}, havingValue = "true")
 public class GmailSyncScheduler {
 
     private static final int MAX_SCHEDULED_USERS = 4;

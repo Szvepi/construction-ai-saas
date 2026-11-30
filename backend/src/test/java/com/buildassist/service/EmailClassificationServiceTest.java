@@ -63,6 +63,7 @@ class EmailClassificationServiceTest {
         lenient().when(transactionManager.getTransaction(any(TransactionDefinition.class)))
                 .thenAnswer(invocation -> new SimpleTransactionStatus());
         appProperties = new AppProperties();
+        appProperties.getGmail().setEnabled(true);
         appProperties.getEmailClassification().setEnabled(true);
         appProperties.getEmailClassification().setMaxPerRun(1);
         appProperties.getEmailClassification().setRetryBaseSeconds(60);

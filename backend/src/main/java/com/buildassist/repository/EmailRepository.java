@@ -29,6 +29,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
         String getClassificationStatus();
         String getClassificationReason();
         String getClassificationEvidence();
+        String getSource();
     }
 
     interface CategoryCount {
@@ -40,6 +41,10 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
 
     Optional<Email> findByIdAndGmailConnectionUserId(Long id, Long userId);
 
+    List<Email> findByUserIdOrderByEmailReceivedAtDescIdDesc(Long userId);
+
+    Optional<Email> findByIdAndUserId(Long id, Long userId);
+
     List<Email> findByGmailConnectionId(Long gmailConnectionId);
 
     boolean existsByGmailConnectionIdAndGmailMessageId(Long gmailConnectionId, String gmailMessageId);
@@ -48,19 +53,20 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
     @Transactional
     @Query(value = """
             INSERT INTO emails (
-                gmail_connection_id, gmail_message_id, subject, from_address, body_text,
+               gmail_connection_id, user_id, source, gmail_message_id, subject, from_address, body_text,
                 email_received_at, synced_at, is_replied, category, classification_metadata,
                 classification_status, classification_source, classification_retry_at,
                 classification_queue_type, classification_origin, classification_queued_at
             ) VALUES (
-                :gmailConnectionId, :gmailMessageId, :subject, :fromAddress, :bodyText,
+               :gmailConnectionId, :userId, 'GMAIL', :gmailMessageId, :subject, :fromAddress, :bodyText,
                 :receivedAt, NOW(), FALSE, 'UNCLASSIFIED', :classificationMetadata,
                 'PENDING', 'PENDING', NOW(), :queueType, :queueType, NOW()
             )
-            ON CONFLICT (gmail_connection_id, gmail_message_id) DO NOTHING
+            ON CONFLICT DO NOTHING
             """, nativeQuery = true)
     int insertIfAbsent(
             @Param("gmailConnectionId") Long gmailConnectionId,
+            @Param("userId") Long userId,
             @Param("gmailMessageId") String gmailMessageId,
             @Param("subject") String subject,
             @Param("fromAddress") String fromAddress,
@@ -159,7 +165,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 ORDER BY d.created_at DESC, d.id DESC
                 LIMIT 1
             ) latest ON TRUE
-            WHERE e.gmail_connection_id = :gmailConnectionId
+            WHERE e.user_id = :userId
               AND (CAST(:searchPattern AS VARCHAR) IS NULL
                    OR LOWER(e.subject) LIKE :searchPattern ESCAPE '!'
                    OR LOWER(e.from_address) LIKE :searchPattern ESCAPE '!')
@@ -188,7 +194,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                    latest.status AS "draftStatus",
                    e.classification_status AS "classificationStatus",
                    e.classification_reason AS "classificationReason",
-                   e.classification_evidence AS "classificationEvidence"
+                   e.classification_evidence AS "classificationEvidence",
+                   e.source AS "source"
             """ + SEARCH_FROM_WHERE;
 
     String SEARCH_COUNT = "SELECT COUNT(*)\n" + SEARCH_FROM_WHERE;
@@ -197,7 +204,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             countQuery = SEARCH_COUNT,
             nativeQuery = true)
     Page<SearchRow> searchEmailsDescending(
-            @Param("gmailConnectionId") Long gmailConnectionId,
+            @Param("userId") Long userId,
             @Param("searchPattern") String searchPattern,
             @Param("category") String category,
             @Param("draftStatus") String draftStatus,
@@ -207,7 +214,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             countQuery = SEARCH_COUNT,
             nativeQuery = true)
     Page<SearchRow> searchEmailsAscending(
-            @Param("gmailConnectionId") Long gmailConnectionId,
+            @Param("userId") Long userId,
             @Param("searchPattern") String searchPattern,
             @Param("category") String category,
             @Param("draftStatus") String draftStatus,
@@ -216,7 +223,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
     @Query(value = """
             SELECT e.category AS "category", COUNT(*) AS "count"
             FROM emails e
-            WHERE e.gmail_connection_id = :gmailConnectionId
+            WHERE e.user_id = :userId
               AND (CAST(:searchPattern AS VARCHAR) IS NULL
                    OR LOWER(e.subject) LIKE :searchPattern ESCAPE '!'
                    OR LOWER(e.from_address) LIKE :searchPattern ESCAPE '!')
@@ -224,7 +231,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             """,
             nativeQuery = true)
     List<CategoryCount> countSearchEmailsByCategory(
-            @Param("gmailConnectionId") Long gmailConnectionId,
+            @Param("userId") Long userId,
             @Param("searchPattern") String searchPattern);
 
     @Query(value = """
@@ -239,7 +246,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 ORDER BY d.created_at DESC, d.id DESC
                 LIMIT 1
             ) latest ON TRUE
-            WHERE e.gmail_connection_id = :gmailConnectionId
+            WHERE e.user_id = :userId
               AND (CAST(:searchPattern AS VARCHAR) IS NULL
                    OR LOWER(e.subject) LIKE :searchPattern ESCAPE '!'
                    OR LOWER(e.from_address) LIKE :searchPattern ESCAPE '!')
@@ -248,6 +255,6 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             """,
             nativeQuery = true)
     long countReviewEmails(
-            @Param("gmailConnectionId") Long gmailConnectionId,
+            @Param("userId") Long userId,
             @Param("searchPattern") String searchPattern);
 }

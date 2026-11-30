@@ -15,10 +15,18 @@ public class Email {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "gmail_connection_id", nullable = false)
+    @JoinColumn(name = "gmail_connection_id")
     private GmailConnection gmailConnection;
 
-    @Column(name = "gmail_message_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", nullable = false, length = 20)
+    private EmailSource source = EmailSource.GMAIL;
+
+    @Column(name = "gmail_message_id")
     private String gmailMessageId;
 
     @Column(length = 500)
@@ -26,6 +34,9 @@ public class Email {
 
     @Column(name = "from_address")
     private String fromAddress;
+
+    @Column(name = "customer_email")
+    private String customerEmail;
 
     @Column(name = "body_text", columnDefinition = "TEXT")
     private String bodyText;

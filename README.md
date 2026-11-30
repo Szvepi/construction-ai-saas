@@ -28,8 +28,22 @@ docker-compose.yml
 - Java 21 + Maven (local backend dev)
 - Node.js 20+ (local frontend dev)
 - Docker & Docker Compose (full stack)
-- Google Cloud project with Gmail API + OAuth credentials
 - Anthropic API key
+- SMTP credentials for account verification, password recovery, and quote delivery
+
+Gmail is optional and disabled by default. Local email/password accounts, manual quote requests,
+AI quote analysis, PDF previews, and central SMTP delivery work without Google OAuth credentials.
+To test Gmail, set `GMAIL_ENABLED=true`, provide `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`,
+`GMAIL_REDIRECT_URI`, and a 32-byte `TOKEN_ENCRYPTION_KEY`, then restart the backend. Set
+`GMAIL_SYNC_ENABLED=true` as well to run background synchronization. Turning `GMAIL_ENABLED` off
+and restarting disables Gmail endpoints and jobs without deleting stored connections or messages.
+Re-enabling does not require a code change or database reset, but Google OAuth authorization and
+any test-user/scope restrictions still apply; revoked or expired user consent must be renewed.
+Google sign-in is not used: users always authenticate with their MIRA email/password.
+
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `AUTH_EMAIL_FROM`, and
+`QUOTE_EMAIL_FROM` for verification/reset messages and quote delivery. Auth token lifetimes are
+configurable using `AUTH_VERIFICATION_TOKEN_HOURS` and `AUTH_PASSWORD_RESET_TOKEN_MINUTES`.
 
 ## Quick start (local dev)
 
@@ -186,21 +200,26 @@ docker compose up --build
 
 Caddy serves the frontend on `/` and proxies `/api/*` to the backend.
 
-## MVP API routes (scaffold)
+## API routes
 
 | Method | Path                                     | Purpose                  |
 |--------|------------------------------------------|--------------------------|
-| POST   | `/api/auth/register`                     | Register                 |
-| POST   | `/api/auth/login`                        | Login → JWT              |
-| GET    | `/api/gmail/connect`                     | Gmail OAuth URL          |
-| GET    | `/api/gmail/callback`                    | OAuth callback           |
-| GET    | `/api/gmail/status`                      | Connection status        |
+| POST   | `/api/auth/register`                     | Register; sends verification email |
+| POST   | `/api/auth/login`                        | Email/password login → JWT |
+| POST   | `/api/auth/verify-email`                 | Confirm email             |
+| POST   | `/api/auth/resend-verification`           | Resend confirmation email |
+| POST   | `/api/auth/forgot-password`              | Request password reset    |
+| POST   | `/api/auth/reset-password`               | Set a new password        |
+| GET    | `/api/features`                          | Read enabled app features |
+| POST   | `/api/emails/manual`                     | Create a manual quote request |
+| GET    | `/api/gmail/connect`                     | Optional Gmail OAuth URL (requires `GMAIL_ENABLED=true`) |
+| GET    | `/api/gmail/callback`                    | Optional Gmail OAuth callback |
+| GET    | `/api/gmail/status`                      | Optional Gmail connection status |
 | GET    | `/api/emails`                            | List emails              |
 | GET    | `/api/emails/{id}`                       | Email detail             |
-| POST   | `/api/emails/refresh`                    | Fetch last 50 from Gmail |
+| POST   | `/api/emails/refresh`                    | Fetch last 50 from Gmail (when enabled) |
 | POST   | `/api/emails/{id}/drafts/generate`       | Claude draft             |
 | PUT    | `/api/emails/{id}/drafts/{draftId}`      | Save draft               |
-| POST   | `/api/emails/{id}/drafts/{draftId}/send` | Send via Gmail           |
 | POST   | `/api/drafts/analyze/{emailId}`          | AI quote analysis and requested-work coverage |
 | POST   | `/api/drafts/{draftId}/save`             | Save quote lines and notes |
 | GET    | `/api/drafts/{draftId}/coverage`         | Read current quote coverage and unresolved checks |
@@ -212,11 +231,16 @@ The quote analysis response includes `coverageItems`, `coverageWarnings`, and `a
 
 Quote emails are sent through the centrally configured SMTP account, not through the user's Gmail connection. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `QUOTE_EMAIL_FROM` in the environment. `QUOTE_EMAIL_FROM` defaults to `noreply@mira.hu`; the SMTP account must be authorized to send from that address. STARTTLS is enabled and required by default and can be configured with `SMTP_STARTTLS_ENABLE` and `SMTP_STARTTLS_REQUIRED`.
 
+The registration and recovery endpoints rate-limit requests. Verification and password-reset tokens
+are single-use, short-lived, and stored as hashes; password changes invalidate existing JWTs. Manual
+requests belong directly to the authenticated user and do not require or create a Gmail connection.
+The customer email address may be added when creating a request or edited before central SMTP send.
+
 ## Database
 
-The current schema is created by the single `backend/src/main/resources/db/migration/V1__init_schema.sql` Flyway migration. Hibernate uses `ddl-auto: validate`; schema creation and updates are owned by Flyway, not by Hibernate.
+The current schema is created by the Flyway migrations in `backend/src/main/resources/db/migration/`. Hibernate uses `ddl-auto: validate`; schema creation and updates are owned by Flyway, not by Hibernate.
 
-The consolidated V1 creates `users`, `gmail_connections`, `emails`, `email_drafts`, `company_profiles`, `catalog_items`, and `email_classification_daily_budget`. It includes Gmail backfill/history/retry state, email classification state, company tax/VAT settings, catalog pricing and calculation configuration, and the snapshot-backed draft, coverage, fingerprint, and optimistic-version fields. `email_drafts.quote_snapshot` is the sole quote-line/work representation. The old `line_items`, `unmapped_requests`, `requested_work_items`, and `catalog_items.calculation_strategy` columns are not part of this schema.
+The current schema includes `users`, `gmail_connections`, `emails`, `email_drafts`, `auth_tokens`, `auth_rate_limits`, `company_profiles`, `catalog_items`, and `email_classification_daily_budget`. Later migrations add direct email ownership/source, local authentication, Gmail backfill/history/retry state, email classification state, company tax/VAT settings, catalog pricing and calculation configuration, and snapshot-backed draft, coverage, fingerprint, and optimistic-version fields. `email_drafts.quote_snapshot` is the sole quote-line/work representation. The old `line_items`, `unmapped_requests`, `requested_work_items`, and `catalog_items.calculation_strategy` columns are not part of this schema.
 
 The consolidation into V1 and the development-database rebuild were intentional. The supported migration chain is the current V1 followed by V2; do not restore superseded migrations or rewrite applied history. A database with a different migration history needs a separately planned forward-only migration, not Flyway repair, clean, or an ad hoc reset.
 
@@ -232,16 +256,16 @@ $env:DATABASE_URL = "jdbc:postgresql://localhost:5432/mira_dev"
 mvn -f backend\pom.xml spring-boot:run
 ```
 
-Flyway applies V1 and subsequent migrations at startup and Hibernate validates the resulting schema. To apply the optional development catalog fixture, first sign in through Google OAuth so the application creates a local user, then run the fixture against this database with that user's email:
+Flyway applies V1 and subsequent migrations at startup and Hibernate validates the resulting schema. To apply the optional development catalog fixture, first register and verify an email/password account so the application creates a local user, then run the fixture against this database with that user's email:
 
 ```powershell
-$seedEmail = Read-Host "Google account email used for local sign-in"
+$seedEmail = Read-Host "Verified account email used for local sign-in"
 $seed = Get-Content backend\src\test\resources\db\seed\phase4_catalog_seed.sql -Raw
 $seed | docker compose exec -T postgres psql -U buildassist -d mira_dev `
   -v ON_ERROR_STOP=1 -v "seed_email=$seedEmail"
 ```
 
-The fixture explicitly adds 14 net-priced paving, painting, and electrical catalog items only to the selected existing user's catalog. These prices and defaults (including 15 cm crushed-stone thickness and paint coverage/package-size settings) are development examples, not real contractor prices. First sign in through Google OAuth at `http://localhost:3000`; the OAuth success handler creates the local user. Then run the fixture against `mira_dev`, passing the email returned by Google as `seed_email`. It is not run at application startup or during OAuth login; repeated runs do not add another copy of a fixture item with the same name.
+The fixture explicitly adds 14 net-priced paving, painting, and electrical catalog items only to the selected existing user's catalog. These prices and defaults (including 15 cm crushed-stone thickness and paint coverage/package-size settings) are development examples, not real contractor prices. First register and verify an account at `http://localhost:3000`; then run the fixture against `mira_dev`, passing that account's email as `seed_email`. It is not run at application startup; repeated runs do not add another copy of a fixture item with the same name.
 
 ### Backend tests
 
