@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { BrandIcon } from "@/components/ui/BrandIcon";
 import styles from "./landing.module.css";
 
 type IconName = "house" | "arrow" | "down" | "bolt" | "target" | "ai" | "chart" | "mail" | "sparkles" | "check";
@@ -21,7 +22,7 @@ function Icon({ name, className }: { name: IconName; className?: string }) {
 }
 
 function Logo() {
-  return <a className={styles.logo} href="/" aria-label="MIRA kezdőlap"><Icon name="house" /><span>MIRA</span></a>;
+  return <a className={styles.logo} href="/" aria-label="MIRA kezdőlap"><BrandIcon /><span>MIRA</span></a>;
 }
 
 function LoginLink({ light = false }: { light?: boolean }) {
@@ -50,7 +51,7 @@ function ProductPreview() {
       </div>
       <div className={styles.preview}>
         <div className={styles.previewSidebar}>
-          <div className={styles.previewLogo}><Icon name="house" /> MIRA</div>
+          <div className={styles.previewLogo}><BrandIcon /> MIRA</div>
           <span className={styles.previewActive}>✉ &nbsp; Beérkező levelek</span>
           <span>▣ &nbsp; Ajánlatkérések</span><span>▧ &nbsp; Ajánlatok</span><span>▤ &nbsp; Projektek</span><span>⚙ &nbsp; Beállítások</span>
         </div>
@@ -108,7 +109,6 @@ export default function HomePage() {
 
       <section className={`${styles.cta} ${styles.container}`}>
         <div className={styles.ctaContent}><h2>Dolgozz okosabban a <span>MIRA</span>-val!</h2><p>Legyen szó felújításról, építkezésről vagy bármilyen kivitelezési projektről, a MIRA segít egyszerűbben kezelni az ajánlatkéréseket.</p><LoginLink light /></div>
-        <svg className={styles.blueprint} viewBox="0 0 400 230" fill="none" aria-hidden="true"><path d="M42 102 200 15l158 87v107H42zM42 102l158 89 158-89M200 15v176M70 87v105m260-105v105M42 133l158 89 158-89M100 70l158 89M300 70l-158 89M75 120v85m42-62v67m166-68v68m42-89v84M20 210h360" stroke="currentColor" /></svg>
       </section>
 
       <section id="gyakori-kerdesek" className={`${styles.faq} ${styles.container}`}>

@@ -417,10 +417,23 @@
 
 .howImage {
     position: relative;
-    height: 300px;
+    height: 400px;
     overflow: hidden;
     border-radius: 24px;
     background: #d9eaff;
+    clip-path: polygon(
+            4% 10%,
+            100% 0,
+            100% 100%,
+            8% 92%,
+            5% 91%,
+            2% 88%,
+            0 84%,
+            0 18%,
+            1% 14%,
+            3% 11%
+    );
+    transform: translateY(-20px);
 }
 
 .howImage img {
@@ -434,7 +447,11 @@
     min-height: 225px;
     padding: 38px 36px;
     border-radius: 22px;
-    background: linear-gradient(110deg, #071f5b, #003da8);
+    background-color: #071f5b;
+    background-image: url("/building_frame.png");
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: cover;
     color: white;
 }
 
@@ -460,16 +477,6 @@
     margin: 12px 0 20px;
     font-size: 16px;
     line-height: 1.5;
-}
-
-.blueprint {
-    position: absolute;
-    right: -10px;
-    bottom: -5px;
-    width: 42%;
-    height: 100%;
-    color: #76b2ff;
-    opacity: .48;
 }
 
 .faq {
@@ -576,18 +583,24 @@
     }
 
     .nav {
+        display: grid;
+        grid-template-columns: repeat(2, max-content);
         order: 3;
         width: 100%;
-        justify-content: flex-start;
-        gap: 18px;
-        overflow-x: auto;
+        justify-content: start;
+        gap: 10px 24px;
+        overflow: visible;
         padding: 8px 0 4px;
-        white-space: nowrap;
+        white-space: normal;
     }
 
     .hero {
         grid-template-columns: 1fr;
-        padding-block: 42px 25px;
+        padding-block: 14px 25px;
+    }
+
+    .heroActions {
+        row-gap: 16px;
     }
 
     .hero h1 {
@@ -632,7 +645,7 @@
     }
 
     .howImage {
-        height: 280px;
+        height: 320px;
     }
 
     .steps {
@@ -653,11 +666,6 @@
 
     .cta {
         padding: 30px 24px;
-    }
-
-    .blueprint {
-        width: 65%;
-        opacity: .18;
     }
 
     .faq {

@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import {FormEvent, useState} from "react";
 import {ApiError, apiFetch} from "@/lib/api";
 import {Button} from "@/components/ui/Button";
+import {BrandIcon} from "@/components/ui/BrandIcon";
 
 export default function RegisterPage() {
   const [email, setEmail] = useState("");
@@ -39,8 +39,10 @@ export default function RegisterPage() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
-      <Image src="/logo.png" alt="MIRA logó" width={140} height={140} className="h-28 w-28 object-contain" priority/>
-      <h1 className="text-3xl font-bold text-brand-900">MIRA</h1>
+      <Link href="/" aria-label="MIRA főoldal" className="mb-2 flex items-center gap-2 text-3xl font-bold text-brand-950">
+        <BrandIcon className="h-12 w-12 text-brand-600"/>
+        <span>MIRA</span>
+      </Link>
       <section className="mt-6 w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-2xl font-bold">Fiók létrehozása</h2>
         <p className="mt-2 text-sm text-slate-600">A regisztráció megerősítéséhez e-mailt küldünk.</p>

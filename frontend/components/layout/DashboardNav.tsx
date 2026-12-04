@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
+import {BrandIcon} from "@/components/ui/BrandIcon";
 
 type Props = {
     onNavigate?: () => void;
@@ -41,7 +41,7 @@ export function DashboardNav({onNavigate}: Props) {
                 onClick={onNavigate}
                 className="flex h-20 shrink-0 items-center gap-3 border-b border-slate-100 px-6"
             >
-                <Image src="/logo.png" alt="MIRA" width={48} height={48} priority className="h-11 w-11 object-contain"/>
+                <BrandIcon className="h-11 w-11 shrink-0 text-brand-600"/>
                 <span className="text-lg font-bold tracking-tight text-brand-950">MIRA</span>
             </Link>
             <nav aria-label="Fő navigáció" className="flex-1 px-3 py-6">

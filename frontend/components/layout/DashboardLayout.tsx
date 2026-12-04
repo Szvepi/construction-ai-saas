@@ -4,6 +4,7 @@ import {useEffect, useState} from "react";
 import {usePathname} from "next/navigation";
 import {AppHeader} from "@/components/layout/AppHeader";
 import {DashboardNav} from "@/components/layout/DashboardNav";
+import styles from "./DashboardLayout.module.css";
 
 const PAGE_TITLES: Record<string, string> = {
     "/dashboard": "Áttekintés",
@@ -31,7 +32,7 @@ export function DashboardLayout({children}: Readonly<{children: React.ReactNode}
     }, [mobileMenuOpen]);
 
     return (
-        <div className="min-h-screen bg-slate-50">
+        <div className={styles.background}>
             <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 border-r border-slate-200/80 bg-white lg:block">
                 <DashboardNav/>
             </aside>

@@ -1,0 +1,11 @@
+.background {
+  min-height: 100vh;
+  background-color: #f8fafc;
+  background-image:
+    linear-gradient(rgba(248, 250, 252, .9), rgba(248, 250, 252, .9)),
+    url("/landing-house_2.png");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-attachment: fixed;
+}
