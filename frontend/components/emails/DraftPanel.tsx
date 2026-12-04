@@ -21,7 +21,7 @@ import type {
 import {type DraftAction, DraftActions} from "@/components/emails/DraftActions";
 import {DraftAnalysisPanel} from "@/components/emails/DraftAnalysisPanel";
 import {QuoteLineItemsEditor} from "@/components/emails/QuoteLineItemsEditor";
-import {CoverageConfirmationDialog} from "@/components/emails/CoverageConfirmationDialog";
+import {ConfirmationDialog} from "@/components/ui/ConfirmationDialog";
 import type {QuoteProgressData} from "@/components/emails/QuoteProgressBar";
 
 type Props = {
@@ -90,6 +90,8 @@ export function DraftPanel({
     const [quoteEmailSent, setQuoteEmailSent] = useState(false);
     const [confirmationIssues, setConfirmationIssues] = useState<string[] | null>(null);
     const [confirmationFingerprint, setConfirmationFingerprint] = useState<string | null>(null);
+    const [analysisConfirmationOpen, setAnalysisConfirmationOpen] = useState(false);
+    const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
     const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
     const [body, setBody] = useState("");
     const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -331,10 +333,15 @@ export function DraftPanel({
     const isQuoteRequest = email?.category === "QUOTE_REQUEST";
 
     async function analyze() {
-        if (draftId && !window.confirm(
-            "Az új AI-elemzés frissíti a felismert munkákat. A változatlan munkákhoz tartozó, továbbra is érvényes lefedettségi döntések megmaradhatnak; a megváltozott ajánlati sorokat újra ellenőrizni kell. Folytatod?")) {
+        if (draftId) {
+            setAnalysisConfirmationOpen(true);
             return;
         }
+        await runAnalysis();
+    }
+
+    async function runAnalysis() {
+        setAnalysisConfirmationOpen(false);
         setBusyAction("analyze");
         setError(null);
         setSaveSuccess(null);
@@ -815,7 +822,22 @@ export function DraftPanel({
             setError("Az ajánlat elküldéséhez add meg az ügyfél e-mail-címét.");
             return;
         }
-        if (isDirty && !window.confirm("Az e-mail elküldése elmenti az aktuális ajánlatot. Folytatod?")) {
+        if (isDirty) {
+            setSendConfirmationOpen(true);
+            return;
+        }
+        await sendQuoteEmailAfterConfirmation();
+    }
+
+    async function confirmSendQuoteEmail() {
+        setSendConfirmationOpen(false);
+        await sendQuoteEmailAfterConfirmation();
+    }
+
+    async function sendQuoteEmailAfterConfirmation() {
+        if (!draftId || busyAction !== null) return;
+        if (!recipientEmail.trim()) {
+            setError("Az ajánlat elküldéséhez add meg az ügyfél e-mail-címét.");
             return;
         }
         try {
@@ -1008,11 +1030,35 @@ export function DraftPanel({
                 </>
             )}
 
+            {analysisConfirmationOpen && (
+                <ConfirmationDialog
+                    title="Új AI-elemzés indítása?"
+                    description="Az új AI-elemzés frissíti a felismert munkákat. A változatlan munkákhoz tartozó, továbbra is érvényes lefedettségi döntések megmaradhatnak; a megváltozott ajánlati sorokat újra ellenőrizni kell."
+                    confirmLabel="Folytatás az új elemzéssel"
+                    onCancel={() => setAnalysisConfirmationOpen(false)}
+                    onConfirm={() => void runAnalysis()}
+                />
+            )}
+
+            {sendConfirmationOpen && (
+                <ConfirmationDialog
+                    title="Módosított ajánlat folytatása?"
+                    description="Az aktuális ajánlat módosításait mentjük, mielőtt folytatod az e-mail küldését. Folytatod?"
+                    confirmLabel="Mentés és folytatás"
+                    onCancel={() => setSendConfirmationOpen(false)}
+                    onConfirm={() => void confirmSendQuoteEmail()}
+                />
+            )}
+
             {confirmationIssues && (
-                <CoverageConfirmationDialog
-                    unresolvedIssues={confirmationIssues}
+                <ConfirmationDialog
+                    title="Az ajánlat ellenőrzést igényel"
+                    description="Az alábbi munkák vagy AI-figyelmeztetések még nincsenek feloldva. Az ajánlat e-mailben így is elküldhető."
+                    cancelLabel="Vissza az ajánlathoz"
+                    confirmLabel="Ajánlat elküldése így is"
+                    busyLabel="E-mail küldése…"
                     busy={busyAction === "finalize"}
-                    onReturn={() => {
+                    onCancel={() => {
                         setConfirmationIssues(null);
                         setConfirmationFingerprint(null);
                         document.getElementById("quote-coverage")?.scrollIntoView({
@@ -1020,8 +1066,16 @@ export function DraftPanel({
                             block: "center",
                         });
                     }}
-                    onContinue={() => void finalizeQuoteEmail(true)}
-                />
+                    onConfirm={() => void finalizeQuoteEmail(true)}
+                >
+                    <ul className="mt-4 max-h-64 space-y-2 overflow-y-auto rounded-xl border border-amber-100 bg-amber-50/60 p-3 text-sm text-slate-800">
+                        {confirmationIssues.map((issue, index) => (
+                            <li key={`${issue}-${index}`} className="break-words rounded-lg bg-white px-3 py-2">
+                                {issue}
+                            </li>
+                        ))}
+                    </ul>
+                </ConfirmationDialog>
             )}
 
         </section>

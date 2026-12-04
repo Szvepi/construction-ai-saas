@@ -4,9 +4,10 @@ import {useCallback, useEffect, useState} from "react";
 import {useRouter} from "next/navigation";
 import {ApiError, apiFetch} from "@/lib/api";
 import {isAuthenticated} from "@/lib/auth";
-import type {CatalogItem, CatalogItemType} from "@/lib/types";
+import type {CatalogCalculationConfig, CatalogItem, CatalogItemType} from "@/lib/types";
 import {DashboardLayout} from "@/components/layout/DashboardLayout";
 import {Button} from "@/components/ui/Button";
+import {ConfirmationDialog} from "@/components/ui/ConfirmationDialog";
 import {InfoIcon} from "@/components/ui/InfoIcon";
 import {CatalogInfoBanner} from "@/components/catalog/CatalogInfoBanner";
 
@@ -17,6 +18,13 @@ type FormData = {
     itemType: CatalogItemType | "";
     netProcurementUnitCost: number | "";
     estimatedOwnLaborUnitCost: number | "";
+    calculationConfig: CatalogCalculationConfig | null;
+    coverageRate: number | "";
+    packageSize: number | "";
+    materialAllowancePercent: number | "";
+    coverageRateTouched: boolean;
+    packageSizeTouched: boolean;
+    materialAllowanceTouched: boolean;
 };
 
 type PresetItem = {
@@ -221,7 +229,61 @@ function createEmptyFormData(): FormData {
         itemType: "",
         netProcurementUnitCost: "",
         estimatedOwnLaborUnitCost: "",
+        calculationConfig: null,
+        coverageRate: "",
+        packageSize: "",
+        materialAllowancePercent: "",
+        coverageRateTouched: false,
+        packageSizeTouched: false,
+        materialAllowanceTouched: false,
     };
+}
+
+function buildCalculationConfig(formData: FormData): CatalogCalculationConfig | null {
+    const existing = formData.calculationConfig;
+    const defaultParameters = {...(existing?.defaultParameters ?? {})};
+
+    if (formData.coverageRateTouched) {
+        if (formData.coverageRate === "") {
+            delete defaultParameters.coverage;
+        } else {
+            defaultParameters.coverage = {
+                value: formData.coverageRate,
+                unit: "m2/l",
+                source: "CATALOG_DEFAULT",
+            };
+        }
+    }
+
+    if (formData.packageSizeTouched) {
+        if (formData.packageSize === "") {
+            delete defaultParameters.package_size;
+        } else {
+            defaultParameters.package_size = {
+                value: formData.packageSize,
+                unit: formData.unit,
+                source: "CATALOG_DEFAULT",
+            };
+        }
+    }
+
+    const config: CatalogCalculationConfig = {
+        allowedCalculations: existing?.allowedCalculations ?? [],
+        defaultParameters,
+        parameterConstraints: existing?.parameterConstraints ?? {},
+        materialAllowancePercent: formData.materialAllowanceTouched
+            ? formData.materialAllowancePercent === "" ? null : formData.materialAllowancePercent
+            : existing?.materialAllowancePercent ?? null,
+        roundingPolicy: existing?.roundingPolicy ?? null,
+    };
+
+    const hasConfiguration = config.allowedCalculations.length > 0
+        || Object.keys(config.defaultParameters).length > 0
+        || Object.keys(config.parameterConstraints).length > 0
+        || config.materialAllowancePercent !== null
+        || config.roundingPolicy !== null;
+
+    return hasConfiguration ? config : null;
 }
 
 const EXAMPLE_QUANTITIES: Record<string, number> = {
@@ -246,6 +308,8 @@ export default function CatalogSettingsPage() {
     const [submitting, setSubmitting] = useState(false);
     const [loadingPreset, setLoadingPreset] = useState<PresetType | null>(null);
     const [itemTypeError, setItemTypeError] = useState<string | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<CatalogItem | null>(null);
+    const [deletingItem, setDeletingItem] = useState(false);
     const [formData, setFormData] = useState<FormData>(createEmptyFormData());
 
     const loadItems = useCallback(async () => {
@@ -287,6 +351,9 @@ export default function CatalogSettingsPage() {
     };
 
     const handleEdit = (item: CatalogItem) => {
+        const calculationConfig = item.calculationConfig ?? null;
+        const coverage = calculationConfig?.defaultParameters.coverage;
+        const packageSize = calculationConfig?.defaultParameters.package_size;
         setFormData({
             name: item.name,
             netSellingUnitPrice: item.netSellingUnitPrice,
@@ -294,6 +361,13 @@ export default function CatalogSettingsPage() {
             itemType: item.itemType,
             netProcurementUnitCost: item.netProcurementUnitCost ?? "",
             estimatedOwnLaborUnitCost: item.estimatedOwnLaborUnitCost ?? "",
+            calculationConfig,
+            coverageRate: coverage?.unit === "m2/l" ? coverage.value : "",
+            packageSize: packageSize?.unit === item.unit ? packageSize.value : "",
+            materialAllowancePercent: calculationConfig?.materialAllowancePercent ?? "",
+            coverageRateTouched: false,
+            packageSizeTouched: false,
+            materialAllowanceTouched: false,
         });
         setEditingId(item.id);
         setItemTypeError(null);
@@ -324,6 +398,7 @@ export default function CatalogSettingsPage() {
                 itemType: selectedItemType,
                 netProcurementUnitCost: formData.netProcurementUnitCost === "" ? null : formData.netProcurementUnitCost,
                 estimatedOwnLaborUnitCost: formData.estimatedOwnLaborUnitCost === "" ? null : formData.estimatedOwnLaborUnitCost,
+                calculationConfig: buildCalculationConfig(formData),
             };
 
             if (editingId) {
@@ -347,14 +422,28 @@ export default function CatalogSettingsPage() {
         }
     };
 
-    const handleDelete = async (id: number) => {
-        if (!confirm("Biztosan törölni szeretnéd ezt az árjegyzéktételt?")) return;
+    const handleDelete = (id: number) => {
+        const target = items.find((item) => item.id === id);
+        if (!target) {
+            setError("A törölni kívánt árjegyzéktétel már nem található.");
+            return;
+        }
+        setDeleteTarget(target);
+    };
 
+    const confirmDelete = async () => {
+        if (!deleteTarget || deletingItem) return;
+        setDeletingItem(true);
+        setError(null);
         try {
-            await apiFetch(`/api/catalog/${id}`, {method: "DELETE"});
+            await apiFetch(`/api/catalog/${deleteTarget.id}`, {method: "DELETE"});
+            setDeleteTarget(null);
             await loadItems();
         } catch (err) {
             setError(err instanceof ApiError ? err.message : "Az árjegyzéktétel törlése sikertelen.");
+            setDeleteTarget(null);
+        } finally {
+            setDeletingItem(false);
         }
     };
 
@@ -580,7 +669,25 @@ export default function CatalogSettingsPage() {
                                                 id="catalog-item-unit"
                                                 required
                                                 value={formData.unit}
-                                                onChange={(e) => setFormData({...formData, unit: e.target.value})}
+                                                onChange={(e) => {
+                                                    const nextUnit = e.target.value;
+                                                    const previousPackageSize = formData.calculationConfig
+                                                        ?.defaultParameters.package_size;
+                                                    const previousCoverage = formData.calculationConfig
+                                                        ?.defaultParameters.coverage;
+                                                    setFormData({
+                                                        ...formData,
+                                                        unit: nextUnit,
+                                                        coverageRate: "",
+                                                        packageSize: "",
+                                                        coverageRateTouched: formData.coverageRateTouched
+                                                            || previousCoverage !== undefined
+                                                            || formData.coverageRate !== "",
+                                                        packageSizeTouched: formData.packageSizeTouched
+                                                            || previousPackageSize !== undefined
+                                                            || formData.packageSize !== "",
+                                                    });
+                                                }}
                                                 className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                                             >
                                                 {UNITS.map((unit) => (
@@ -657,6 +764,100 @@ export default function CatalogSettingsPage() {
                                                 </p>
                                             )}
                                         </div>
+                                    </details>
+                                )}
+
+                                {(formData.itemType === "MATERIAL" || formData.itemType === "COMBINED"
+                                    || formData.calculationConfig !== null) && (
+                                    <details open className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+                                        <summary className="cursor-pointer font-semibold text-slate-800">
+                                            Anyagfelhasználás és beszerzés (opcionális)
+                                        </summary>
+                                        <p className="mt-2 text-sm leading-6 text-slate-600">
+                                            Ezek a termékhez tartozó alapértékek. A munkánként változó rétegszámot,
+                                            vastagságot és méreteket az ajánlatkészítés során kell megadni vagy
+                                            ellenőrizni.
+                                        </p>
+                                        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                                            {(formData.unit === "l" || formData.coverageRate !== "") && (
+                                                <div>
+                                                    <label htmlFor="catalog-coverage-rate"
+                                                           className="block text-sm font-medium text-slate-700">
+                                                        Fedőképesség (m²/l)
+                                                    </label>
+                                                    <input
+                                                        id="catalog-coverage-rate"
+                                                        type="number"
+                                                        step="0.01"
+                                                        min="0.01"
+                                                        value={formData.coverageRate}
+                                                        onChange={(e) => setFormData({
+                                                            ...formData,
+                                                            coverageRate: e.target.value === "" ? "" : parseFloat(e.target.value),
+                                                            coverageRateTouched: true,
+                                                        })}
+                                                        className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                                        placeholder="pl. 10"
+                                                    />
+                                                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                                                        Add meg a gyártói adatlap szerinti értéket; ne becsüld meg.
+                                                    </p>
+                                                </div>
+                                            )}
+                                            <div>
+                                                <label htmlFor="catalog-package-size"
+                                                       className="block text-sm font-medium text-slate-700">
+                                                    Beszerzési kiszerelés ({UNIT_LABELS[formData.unit] ?? formData.unit})
+                                                </label>
+                                                <input
+                                                    id="catalog-package-size"
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    value={formData.packageSize}
+                                                    onChange={(e) => setFormData({
+                                                        ...formData,
+                                                        packageSize: e.target.value === "" ? "" : parseFloat(e.target.value),
+                                                        packageSizeTouched: true,
+                                                    })}
+                                                    className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                                    placeholder={`pl. 2,5 ${UNIT_LABELS[formData.unit] ?? formData.unit}`}
+                                                />
+                                                <p className="mt-1 text-xs leading-5 text-slate-500">
+                                                    A kalkuláció ezt a beszerzést kerekíti csomagokra; az ajánlatban a
+                                                    ténylegesen felhasznált mennyiség marad.
+                                                </p>
+                                            </div>
+                                            <div>
+                                                <label htmlFor="catalog-material-allowance"
+                                                       className="block text-sm font-medium text-slate-700">
+                                                    Anyagráhagyás (%)
+                                                </label>
+                                                <input
+                                                    id="catalog-material-allowance"
+                                                    type="number"
+                                                    step="0.1"
+                                                    min="0"
+                                                    max="100"
+                                                    value={formData.materialAllowancePercent}
+                                                    onChange={(e) => setFormData({
+                                                        ...formData,
+                                                        materialAllowancePercent: e.target.value === "" ? "" : parseFloat(e.target.value),
+                                                        materialAllowanceTouched: true,
+                                                    })}
+                                                    className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                                    placeholder="pl. 5"
+                                                />
+                                                <p className="mt-1 text-xs leading-5 text-slate-500">
+                                                    Például vágási veszteségre vagy átfedésre; csak indokolt értéket adj meg.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <p className="mt-3 text-xs leading-5 text-slate-500">
+                                            Jelenleg a literenkénti fedőképesség, a kiszerelés és az anyagráhagyás
+                                            állítható be. Kilogramm/m² vagy darab/m² fogyáshoz további egység- és
+                                            kalkulációs támogatás szükséges.
+                                        </p>
                                     </details>
                                 )}
 
@@ -817,7 +1018,7 @@ export default function CatalogSettingsPage() {
                                         <button
                                             type="button"
                                             onClick={() => handleDelete(item.id)}
-                                            disabled={showForm}
+                                            disabled={showForm || deletingItem}
                                             className="font-medium text-red-600 hover:text-red-800 disabled:text-slate-400"
                                         >
                                             Törlés
@@ -863,7 +1064,7 @@ export default function CatalogSettingsPage() {
                                             <button
                                                 type="button"
                                                 onClick={() => handleDelete(item.id)}
-                                                disabled={showForm}
+                                                disabled={showForm || deletingItem}
                                                 className="font-medium text-red-600 transition-colors hover:text-red-800 disabled:text-slate-400"
                                             >
                                                 Törlés
@@ -877,6 +1078,18 @@ export default function CatalogSettingsPage() {
                     </section>
                 ) : null}
             </div>
+            {deleteTarget && (
+                <ConfirmationDialog
+                    title="Árjegyzéktétel törlése?"
+                    description={`Biztosan törölni szeretnéd a(z) „${deleteTarget.name}” tételt? A törlés nem vonható vissza.`}
+                    confirmLabel="Törlés"
+                    busy={deletingItem}
+                    busyLabel="Törlés folyamatban…"
+                    confirmVariant="danger"
+                    onCancel={() => setDeleteTarget(null)}
+                    onConfirm={() => void confirmDelete()}
+                />
+            )}
         </DashboardLayout>
     );
 }

@@ -3,13 +3,14 @@
 import { ButtonHTMLAttributes } from "react";
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost";
+  variant?: "primary" | "secondary" | "ghost" | "danger";
 };
 
 const variants = {
   primary: "bg-brand-600 text-white shadow-sm shadow-brand-900/10 hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50",
   secondary: "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50",
+  danger: "bg-rose-600 text-white shadow-sm shadow-rose-900/10 hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50",
 };
 
 export function Button({

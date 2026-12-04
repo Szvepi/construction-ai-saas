@@ -48,7 +48,12 @@ export function CatalogInfoBanner() {
                         <li className="flex gap-2">
                             <span
                                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-700">3</span>
-                            <span>MIRA a megfelelő mennyiségekkel számolja az ajánlatot. Ha nincs megfelelő ár, azt jelzi, nem talál ki helyetted összeget.</span>
+                            <span>Anyagoknál megadhatsz fedőképességet, beszerzési kiszerelést és indokolt anyagráhagyást. Csak termékadatlapból ismert értéket állíts be.</span>
+                        </li>
+                        <li className="flex gap-2">
+                            <span
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-700">4</span>
+                            <span>A MIRA a megadott adatokat használja; a hiányzó munkaméreteket és rétegszámot nem találja ki, hanem ellenőrzésre jelzi.</span>
                         </li>
                     </ol>
                     <p className="border-t border-blue-100 pt-3 text-sm text-slate-600 lg:border-l lg:border-t-0 lg:py-2 lg:pl-4">
