@@ -8,8 +8,14 @@ import com.buildassist.model.Email;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.text.Normalizer;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -19,6 +25,12 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class AiQuoteExtractionService {
+
+    private static final int MAX_EMAIL_BODY_TOKENS = 8_000;
+    private static final int MAX_CATALOG_REFERENCE_ITEMS = 80;
+    private static final Set<String> CATALOG_STOP_WORDS = Set.of(
+            "ajanlat", "kerem", "keres", "szeretnek", "munkat", "munkara",
+            "egy", "es", "hogy", "is", "az", "a", "van", "lesz");
 
     private final ChatModel chatModel;
     private final ObjectMapper objectMapper;
@@ -36,8 +48,16 @@ public class AiQuoteExtractionService {
         List<CatalogItem> safeItems = catalogItems == null ? List.of() : List.copyOf(catalogItems);
         BeanOutputConverter<AiQuoteDtos.StructuredExtraction> outputConverter =
                 new BeanOutputConverter<>(AiQuoteDtos.StructuredExtraction.class);
-        String catalogReference = catalogReference(safeItems);
-        String emailBody = Objects.toString(email.getBodyText(), "");
+        String originalEmailBody = Objects.toString(email.getBodyText(), "");
+        String emailBody = EmailModelInputPreparer.prepare(originalEmailBody, MAX_EMAIL_BODY_TOKENS);
+        List<CatalogItem> candidates = selectCatalogCandidates(safeItems, emailBody, additionalNotes);
+        String catalogReference = catalogReference(candidates);
+        if (candidates.size() < safeItems.size()) {
+            catalogReference = "Relevancia alapján kiválasztott " + candidates.size()
+                    + " katalógustétel a " + safeItems.size() + " használható tételből. "
+                    + "Ha a felsoroltak között nincs egyértelmű egyezés, jelöld a munkát beárazatlanul.\n"
+                    + catalogReference;
+        }
         String prompt = """
                 You are MIRA, a precise construction quote-request interpreter. Extract the customer's explicitly
                 requested work and their stated measurements. Return only the structured JSON described below.
@@ -56,6 +76,8 @@ public class AiQuoteExtractionService {
                   material allowance, layer thickness, coverage rate, or contractor setting.
                 - Only use catalog IDs shown in the catalog reference. If no suitable catalog item exists,
                   preserve the request in unmapped_requests and do not propose a priced line for it.
+                - The catalog reference may contain only relevance-matched candidates, not the full catalog.
+                  Never force a match when none of the listed candidates clearly covers the requested work.
                 - Use only the listed calculation operations and operands that are available from customer
                   measurements or named catalog parameters. Do not write formulas as text or executable code.
                 - Do not claim a value came from a catalog or contractor profile. MIRA loads those values itself.
@@ -231,6 +253,72 @@ public class AiQuoteExtractionService {
                     rounding));
         }
         return String.join(System.lineSeparator(), entries);
+    }
+
+    private List<CatalogItem> selectCatalogCandidates(
+            List<CatalogItem> items, String emailBody, String additionalNotes) {
+        if (items.size() <= MAX_CATALOG_REFERENCE_ITEMS) {
+            return items;
+        }
+
+        Set<String> requestTerms = searchableTerms(
+                Objects.toString(emailBody, "") + " " + Objects.toString(additionalNotes, ""));
+        if (requestTerms.isEmpty()) {
+            return List.of();
+        }
+
+        return items.stream()
+                .map(item -> new ScoredCatalogItem(item, relevanceScore(item, requestTerms)))
+                .filter(candidate -> candidate.score() > 0)
+                .sorted(Comparator.comparingInt(ScoredCatalogItem::score).reversed()
+                        .thenComparing(candidate -> candidate.item().getId()))
+                .limit(MAX_CATALOG_REFERENCE_ITEMS)
+                .map(ScoredCatalogItem::item)
+                .toList();
+    }
+
+    private int relevanceScore(CatalogItem item, Set<String> requestTerms) {
+        Set<String> itemTerms = searchableTerms(
+                Objects.toString(item.getName(), "") + " "
+                        + Objects.toString(item.getUnit(), "") + " "
+                        + Objects.toString(item.getItemType(), ""));
+        itemTerms.retainAll(requestTerms);
+        return itemTerms.size();
+    }
+
+    private Set<String> searchableTerms(String text) {
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT);
+        Set<String> terms = new HashSet<>();
+        for (String token : normalized.split("[^\\p{L}\\p{N}]+")) {
+            String term = stemHungarianEnding(token);
+            if (term.length() >= 3 && !CATALOG_STOP_WORDS.contains(term)) {
+                terms.add(term);
+            }
+        }
+        return terms;
+    }
+
+    private String stemHungarianEnding(String token) {
+        String stem = token;
+        boolean changed;
+        do {
+            changed = false;
+            for (String ending : List.of(
+                    "nak", "nek", "ban", "ben", "val", "vel", "bol", "rol", "tol",
+                    "hoz", "hez", "ra", "re", "on", "en", "ot", "et", "at", "as", "es")) {
+                if (stem.length() - ending.length() >= 4 && stem.endsWith(ending)) {
+                    stem = stem.substring(0, stem.length() - ending.length());
+                    changed = true;
+                    break;
+                }
+            }
+        } while (changed);
+        return stem;
+    }
+
+    private record ScoredCatalogItem(CatalogItem item, int score) {
     }
 
     private CatalogCalculationConfig readConfig(CatalogItem item) {

@@ -15,13 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class QuoteEmailMessageFactoryTest {
 
     @Test
-    void createsPlainEmailWithPdfAttachmentAndOfferorSignature() throws Exception {
+    void createsBrandedHtmlAndPlainEmailWithPdfAttachmentAndOfferorSignature() throws Exception {
         CompanyProfile profile = new CompanyProfile();
         profile.setOfferorName("Kovács János");
         profile.setOfferorPhone("+36 30 123 4567");
         byte[] pdf = "%PDF-test".getBytes(StandardCharsets.US_ASCII);
 
-        MimeMessage message = new QuoteEmailMessageFactory().create(
+        MimeMessage message = new QuoteEmailMessageFactory(new MiraEmailTemplate()).create(
             "sender@example.com",
             "client@example.com",
             "Re: Árajánlatkérés",
@@ -33,9 +33,15 @@ class QuoteEmailMessageFactoryTest {
 
         MimeMultipart multipart = (MimeMultipart) message.getContent();
         assertEquals(2, multipart.getCount());
-        assertTrue(((String) multipart.getBodyPart(0).getContent())
-            .contains("Tisztelt Teszt Megrendelő!"));
-        assertTrue(((String) multipart.getBodyPart(0).getContent()).contains("Kovács János"));
+        MimeMultipart alternative = (MimeMultipart) multipart.getBodyPart(0).getContent();
+        assertEquals(2, alternative.getCount());
+        String text = (String) alternative.getBodyPart(0).getContent();
+        String html = (String) alternative.getBodyPart(1).getContent();
+        assertTrue(text.contains("Tisztelt Teszt Megrendelő!"));
+        assertTrue(html.contains("MIRA"));
+        assertTrue(html.contains("Elk"));
+        assertTrue(html.contains("Kov"));
+        assertTrue(html.contains("+36 30 123 4567"));
 
         MimeBodyPart attachment = (MimeBodyPart) multipart.getBodyPart(1);
         assertTrue(attachment.getContentType().startsWith("application/pdf"));

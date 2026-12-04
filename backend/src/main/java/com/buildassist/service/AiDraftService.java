@@ -4,6 +4,7 @@ import com.buildassist.calculation.*;
 import com.buildassist.calculation.DraftQuoteSnapshot.QuoteLineSnapshot;
 import com.buildassist.calculation.DraftQuoteSnapshot.QuoteWorkSnapshot;
 import com.buildassist.dto.AiDtos.*;
+import com.buildassist.dto.AiDtos;
 import com.buildassist.dto.DraftDtos;
 import com.buildassist.model.*;
 import com.buildassist.repository.*;
@@ -70,6 +71,7 @@ public class AiDraftService {
 
     @Transactional
     public DraftDtos.GenerateDraftResponse generateAndSaveDraft(Long emailId, Long userId) {
+        quoteSetupValidationService.requireReady(userId);
         DraftDtos.AnalysisResponse analysis = analyzeEmail(emailId, userId);
         EmailDraft draft = emailDraftRepository.findById(analysis.draftId())
                 .orElseThrow(() -> new IllegalStateException("The generated quote draft was not persisted."));
@@ -95,7 +97,7 @@ public class AiDraftService {
 
     @Transactional
     public DraftDtos.AnalysisResponse analyzeEmail(Long emailId, Long userId, String additionalNotes) {
-        List<CatalogItem> catalogItems = quoteSetupValidationService.requireReady(userId);
+        List<CatalogItem> catalogItems = quoteSetupValidationService.catalogItemsForAnalysis(userId);
         Email email = emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
                 .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
@@ -104,14 +106,20 @@ public class AiDraftService {
         boolean previousDraftHasSnapshot = previousDraft != null
                 && previousDraft.getQuoteSnapshotJson() != null
                 && !previousDraft.getQuoteSnapshotJson().isBlank();
+        DraftQuoteSnapshot previousSnapshot = previousDraftHasSnapshot
+                ? requiredSnapshot(previousDraft) : null;
         String normalizedNotes = normalizeOptional(additionalNotes);
         var extraction = aiQuoteExtractionService.extract(email, catalogItems, normalizedNotes);
         AiQuoteSnapshotBuilder.BuildResult build = snapshotBuilder.build(
                 extraction, catalogItems, email.getBodyText(), normalizedNotes);
         DraftQuoteSnapshot snapshot = build.snapshot();
-        if (previousDraftHasSnapshot) {
-            snapshot = preserveManualLines(snapshot, requiredSnapshot(previousDraft));
+        if (previousSnapshot != null) {
+            snapshot = preserveManualLines(snapshot, previousSnapshot);
         }
+        List<CoverageDecision> retainedDecisions = previousSnapshot == null
+                ? List.of() : preserveCoverageDecisions(previousDraft, previousSnapshot, snapshot);
+        List<String> retainedAcknowledgements = previousDraft == null
+                ? List.of() : preserveAcknowledgements(previousDraft, build.reviewWarnings());
         snapshot = snapshotService.seal(snapshot);
 
         EmailDraft draft = previousDraft != null && !previousDraftHasSnapshot
@@ -120,11 +128,11 @@ public class AiDraftService {
         draft.setDraftBody("");
         draft.setClientName(extraction.clientName());
         draft.setAdditionalNotes(normalizedNotes);
-        draft.setIncludeAdditionalNotes(true);
+        draft.setIncludeAdditionalNotes(false);
         draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
         draft.setReviewWarningsJson(writeJson(build.reviewWarnings()));
-        draft.setCoverageDecisionsJson("[]");
-        draft.setAcknowledgedWarningsJson("[]");
+        draft.setCoverageDecisionsJson(writeJson(retainedDecisions));
+        draft.setAcknowledgedWarningsJson(writeJson(retainedAcknowledgements));
         draft.setAnalysisFingerprint(
                 quoteCoverageService.analysisFingerprint(email.getBodyText(), normalizedNotes));
         snapshotService.save(draft, snapshot);
@@ -154,6 +162,114 @@ public class AiDraftService {
                 savedDraft.getVersion());
     }
 
+    private List<CoverageDecision> preserveCoverageDecisions(
+            EmailDraft previousDraft, DraftQuoteSnapshot previous, DraftQuoteSnapshot analyzed) {
+        Map<String, QuoteWorkSnapshot> previousWorks = new HashMap<>();
+        previous.workItems().forEach(work -> previousWorks.put(work.workId(), work));
+        List<CoverageDecision> retained = new ArrayList<>();
+
+        for (CoverageDecision decision : quoteCoverageService.readDecisions(
+                previousDraft.getCoverageDecisionsJson())) {
+            QuoteWorkSnapshot previousWork = previousWorks.get(decision.issueId());
+            if (previousWork == null) {
+                continue;
+            }
+            List<QuoteWorkSnapshot> matches = analyzed.workItems().stream()
+                    .filter(work -> sameAnalyzedWork(previousWork, work))
+                    .toList();
+            if (matches.size() != 1) {
+                continue;
+            }
+
+            QuoteWorkSnapshot analyzedWork = matches.getFirst();
+            if (decision.status() == AiDtos.CoverageStatus.INCLUDED) {
+                QuoteLineSnapshot previousLine = previous.lineItems().stream()
+                        .filter(line -> Objects.equals(line.lineItemId(), decision.lineItemId()))
+                        .filter(line -> Objects.equals(line.workId(), previousWork.workId()))
+                        .findFirst().orElse(null);
+                if (previousLine == null
+                        || !Objects.equals(decision.lineItemFingerprint(),
+                                quoteCoverageService.lineItemFingerprint(previous, previousLine))) {
+                    continue;
+                }
+                List<QuoteLineSnapshot> matchingLines = analyzed.lineItems().stream()
+                        .filter(line -> Objects.equals(line.workId(), analyzedWork.workId()))
+                        .filter(line -> Objects.equals(line.catalogItemId(), previousLine.catalogItemId()))
+                        .filter(line -> Objects.equals(
+                                quoteCoverageService.lineItemFingerprint(analyzed, line),
+                                quoteCoverageService.lineItemFingerprint(analyzed,
+                                        copyWithIdentifiers(previousLine, line.lineItemId(), analyzedWork.workId()))))
+                        .toList();
+                if (matchingLines.size() != 1) {
+                    continue;
+                }
+                QuoteLineSnapshot matchingLine = matchingLines.getFirst();
+                retained.add(new CoverageDecision(analyzedWork.workId(), decision.status(),
+                        matchingLine.lineItemId(),
+                        quoteCoverageService.lineItemFingerprint(analyzed, matchingLine), true));
+            } else {
+                retained.add(new CoverageDecision(analyzedWork.workId(), decision.status(),
+                        null, null, decision.userConfirmed()));
+            }
+        }
+        return List.copyOf(retained);
+    }
+
+    private boolean sameAnalyzedWork(QuoteWorkSnapshot previous, QuoteWorkSnapshot analyzed) {
+        return previous.source() == analyzed.source()
+                && Objects.equals(previous.originalRequest(), analyzed.originalRequest())
+                && Objects.equals(previous.sourceEvidence(), analyzed.sourceEvidence())
+                && Objects.equals(previous.customerRequestedUnit(), analyzed.customerRequestedUnit())
+                && sameQuantity(previous.customerRequestedQuantity(), analyzed.customerRequestedQuantity())
+                && previous.settlementMode() == analyzed.settlementMode()
+                && previous.explicitlyRequested() == analyzed.explicitlyRequested();
+    }
+
+    private boolean sameQuantity(Quantity left, Quantity right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.unit() == right.unit() && left.value().compareTo(right.value()) == 0;
+    }
+
+    private QuoteLineSnapshot copyWithIdentifiers(
+            QuoteLineSnapshot line, String lineItemId, String workId) {
+        List<DraftQuoteSnapshot.RequirementSnapshot> requirements = line.requirements().stream()
+                .map(requirement -> {
+                    String requirementId = requirement.requirementId();
+                    String newRequirementId = requirementId.startsWith(line.lineItemId())
+                            ? lineItemId + requirementId.substring(line.lineItemId().length())
+                            : requirementId;
+                    return new DraftQuoteSnapshot.RequirementSnapshot(
+                            newRequirementId, requirement.component(), requirement.requiredQuantity(),
+                            requirement.allowanceAdjustedQuantity(), requirement.procurementQuantity(),
+                            requirement.customerChargeQuantity(), requirement.netUnitCost(),
+                            requirement.directCost());
+                })
+                .toList();
+        return new QuoteLineSnapshot(
+                lineItemId, workId, line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), requirements, line.calculationPlan(),
+                line.calculationResult(), line.requiredQuantity(), line.procurementQuantity(),
+                line.customerChargeQuantity(), line.userOverrideQuantity(),
+                line.assumptionsApproved(), line.approvedFingerprint(), line.explanation(),
+                line.netLineTotal(), line.chargeable(), line.procurementPackageCount(),
+                line.assumptions(), line.procurementOutputReference(),
+                line.procurementPackageCountReference(), line.manualNetUnitPrice(),
+                line.manualPriceReason(), line.userOverrideLine());
+    }
+
+    private List<String> preserveAcknowledgements(
+            EmailDraft previousDraft, List<String> currentWarnings) {
+        Set<String> currentWarningIds = currentWarnings.stream()
+                .map(quoteCoverageService::warningId)
+                .collect(java.util.stream.Collectors.toSet());
+        return quoteCoverageService.readStringList(previousDraft.getAcknowledgedWarningsJson()).stream()
+                .filter(currentWarningIds::contains)
+                .distinct()
+                .toList();
+    }
+
     @Transactional
     public DraftDtos.AdditionalNotesResponse saveAdditionalNotes(
             Long emailId, Long userId, String additionalNotes) {
@@ -180,7 +296,7 @@ public class AiDraftService {
         notesDraft.setEmail(email);
         notesDraft.setDraftBody("");
         notesDraft.setAdditionalNotes(normalizedNotes);
-        notesDraft.setIncludeAdditionalNotes(true);
+        notesDraft.setIncludeAdditionalNotes(false);
         notesDraft.setStatus(EmailDraft.DraftStatus.DRAFT);
         emailDraftRepository.save(notesDraft);
         return new DraftDtos.AdditionalNotesResponse(normalizedNotes);
@@ -1711,6 +1827,7 @@ public class AiDraftService {
     }
 
     private void ensurePreviewable(DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
+        quoteSetupValidationService.requireReady(userId);
         if (hasOpenClarifications(snapshot, draft)) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.CONFLICT,
@@ -1917,6 +2034,9 @@ public class AiDraftService {
 
     private TaxSummary taxSummary(DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
         CompanyProfile profile = companyProfileRepository.findByUserId(userId).orElse(null);
+        if (profile == null) {
+            return new TaxSummary("AAM", null, null, null, false);
+        }
         String regime = profile == null || profile.getTaxRegime() == null
                 ? (profile != null && profile.isVatRegistered() ? "VAT_REGISTERED" : "AAM")
                 : profile.getTaxRegime();

@@ -51,6 +51,11 @@ public class QuoteSetupValidationService {
         return readiness.catalogItems();
     }
 
+    @Transactional(readOnly = true)
+    public List<CatalogItem> catalogItemsForAnalysis(Long userId) {
+        return getUsableCatalogItems(userId);
+    }
+
     private Readiness evaluate(Long userId) {
         boolean companyComplete = companyProfileRepository.findByUserId(userId)
                 .filter(this::isCompanyProfileComplete)

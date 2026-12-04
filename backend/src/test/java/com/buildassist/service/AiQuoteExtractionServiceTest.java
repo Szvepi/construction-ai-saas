@@ -65,4 +65,56 @@ class AiQuoteExtractionServiceTest {
         assertTrue(message.getText().contains("Test tile"));
         assertFalse(message.getText().contains("9999"));
     }
+
+    @Test
+    void relevanceSelectsMatchingCatalogItemsFromLargeCatalogs() {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(
+                        "{\"client_name\":null,\"work_items\":[],\"unmapped_requests\":[],\"review_warnings\":[]}")))));
+        AiQuoteExtractionService service =
+                new AiQuoteExtractionService(chatModel, new ObjectMapper().findAndRegisterModules());
+        Email email = new Email();
+        email.setId(10L);
+        email.setBodyText("Festéshez kérek ajánlatot.");
+        List<CatalogItem> catalog = new java.util.ArrayList<>();
+        for (long id = 1; id <= 80; id++) {
+            catalog.add(catalogItem(id, "Villanyszerelési munka " + id));
+        }
+        catalog.add(catalogItem(81, "Festés"));
+
+        service.extract(email, catalog, null);
+
+        var promptCaptor = org.mockito.ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(promptCaptor.capture());
+        String prompt = promptCaptor.getValue().getInstructions().getFirst().getText();
+        assertTrue(prompt.contains("ID=81 | name=Festés"), prompt);
+        assertFalse(prompt.contains("ID=1 | name=Villanyszerelési munka 1"));
+    }
+
+    @Test
+    void cleansMarkupAndQuotedContentAndRespectsInputTokenBudget() {
+        String markup = "<p>Jelenlegi kérés: festés.</p><script>ne kerüljön a promptba</script>";
+        String quoted = "Jelenlegi kérés: festés.\nFrom: old@example.test\nKorábbi levél tartalma.\n"
+                + "maradék ".repeat(1_000);
+
+        String prepared = EmailModelInputPreparer.prepare(quoted, 100);
+        String cleanedMarkup = EmailModelInputPreparer.prepare(markup, 100);
+
+        assertTrue(prepared.contains("Jelenlegi kérés: festés."));
+        assertTrue(prepared.contains("[Quoted previous message]"));
+        assertTrue(OpenAiTokenCounter.count(prepared) <= 100);
+        assertTrue(cleanedMarkup.contains("Jelenlegi kérés: festés."));
+        assertFalse(cleanedMarkup.contains("ne kerüljön a promptba"));
+    }
+
+    private CatalogItem catalogItem(long id, String name) {
+        CatalogItem item = new CatalogItem();
+        item.setId(id);
+        item.setName(name);
+        item.setUnit("m2");
+        item.setItemType(CatalogItemType.LABOR);
+        item.setNetSellingUnitPrice(new BigDecimal("1000"));
+        return item;
+    }
 }

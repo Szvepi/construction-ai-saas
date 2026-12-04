@@ -8,6 +8,7 @@ type Props = {
     draftId: number | null;
     lineItemCount: number;
     hasOpenClarifications: boolean;
+    previewReviewed: boolean;
     busyAction: DraftAction;
     isDirty: boolean;
     quoteEmailSent: boolean;
@@ -28,6 +29,7 @@ export function DraftActions({
                                  draftId,
                                  lineItemCount,
                                  hasOpenClarifications,
+                                 previewReviewed,
                                  busyAction,
                                  isDirty,
                                  quoteEmailSent,
@@ -49,6 +51,13 @@ export function DraftActions({
         <div id="draft-actions"
              className="sticky bottom-3 z-10 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 shadow-lg shadow-slate-900/[0.06] sm:p-5">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                {!quoteEmailSent && (
+                    <p role="status" className="text-xs text-slate-600">
+                        {previewReviewed
+                            ? "A PDF-előnézetet megtekintetted."
+                            : "A PDF-előnézet opcionális; még nem tekintetted át. Küldéskor az aktuális ajánlatból készül a PDF."}
+                    </p>
+                )}
                 {hasOpenClarifications && (
                     <p role="status" className="text-sm font-medium text-amber-800">
                         A nyitott pontosítások megválaszolása vagy a helyszíni felmérés után készíthető elő az ajánlat.

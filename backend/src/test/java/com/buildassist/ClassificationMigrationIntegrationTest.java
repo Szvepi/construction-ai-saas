@@ -2,12 +2,14 @@ package com.buildassist;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,6 +24,28 @@ import org.springframework.test.context.ActiveProfiles;
 })
 @ActiveProfiles("test")
 class ClassificationMigrationIntegrationTest {
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void latestSchemaAllowsManualClassificationMetadata() {
+        String queueTypeConstraint = jdbcTemplate.queryForObject("""
+                SELECT pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE conrelid = 'emails'::regclass
+                AND conname = 'emails_classification_queue_type_check'
+                """, String.class);
+        String originConstraint = jdbcTemplate.queryForObject("""
+                SELECT pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE conrelid = 'emails'::regclass
+                AND conname = 'emails_classification_origin_check'
+                """, String.class);
+
+        assertTrue(queueTypeConstraint.contains("'MANUAL'"), queueTypeConstraint);
+        assertTrue(originConstraint.contains("'MANUAL'"), originConstraint);
+    }
 
     @Test
     void v2UpgradesAnExistingV1SchemaAndPreservesManualCategories() {
@@ -73,6 +97,7 @@ class ClassificationMigrationIntegrationTest {
                     .schemas(schema)
                     .defaultSchema(schema)
                     .initSql("SET search_path TO " + schema + ", public")
+                    .target(MigrationVersion.fromVersion("2"))
                     .load()
                     .migrate();
 

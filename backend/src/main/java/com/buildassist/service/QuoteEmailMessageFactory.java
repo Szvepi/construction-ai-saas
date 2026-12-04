@@ -16,6 +16,12 @@ import java.util.Properties;
 @Component
 public class QuoteEmailMessageFactory {
 
+    private final MiraEmailTemplate emailTemplate;
+
+    public QuoteEmailMessageFactory(MiraEmailTemplate emailTemplate) {
+        this.emailTemplate = emailTemplate;
+    }
+
     public MimeMessage create(
             String fromAddress,
             String toAddress,
@@ -29,8 +35,32 @@ public class QuoteEmailMessageFactory {
         message.addRecipient(MimeMessage.RecipientType.TO, new InternetAddress(toAddress));
         message.setSubject(subject, "UTF-8");
 
-        MimeBodyPart textPart = new MimeBodyPart();
-        textPart.setText(buildBody(clientName, profile), "UTF-8");
+        String salutation = clientName == null || clientName.isBlank() ? "Érdeklődő" : clientName;
+        String introduction = "Tisztelt " + salutation + "!\n\n"
+                + "Csatoltan küldjük az Ön részére készített árajánlatot.\n\n"
+                + "Amennyiben kérdése merülne fel, készséggel állunk rendelkezésére.";
+        String signature = buildSignature(profile);
+        String plainText = introduction + "\n\n" + signature;
+        String htmlText = emailTemplate.render(
+                "Az árajánlatot PDF formátumban csatoltuk.",
+                "ÁRAJÁNLAT",
+                "Elkészült az árajánlat",
+                introduction,
+                null,
+                null,
+                "Az árajánlatot PDF formátumban csatoltuk ehhez az e-mailhez.",
+                "Kérdés esetén keresse bizalommal az ajánlat aláírásában megadott kapcsolattartót.",
+                signature);
+
+        MimeBodyPart plainPart = new MimeBodyPart();
+        plainPart.setText(plainText, "UTF-8");
+        MimeBodyPart htmlPart = new MimeBodyPart();
+        htmlPart.setContent(htmlText, "text/html; charset=UTF-8");
+        MimeMultipart alternative = new MimeMultipart("alternative");
+        alternative.addBodyPart(plainPart);
+        alternative.addBodyPart(htmlPart);
+        MimeBodyPart bodyPart = new MimeBodyPart();
+        bodyPart.setContent(alternative);
 
         MimeBodyPart attachmentPart = new MimeBodyPart();
         attachmentPart.setDataHandler(new DataHandler(new ByteArrayDataSource(pdf, "application/pdf")));
@@ -38,25 +68,21 @@ public class QuoteEmailMessageFactory {
         attachmentPart.setDisposition(MimeBodyPart.ATTACHMENT);
 
         MimeMultipart multipart = new MimeMultipart();
-        multipart.addBodyPart(textPart);
+        multipart.addBodyPart(bodyPart);
         multipart.addBodyPart(attachmentPart);
         message.setContent(multipart);
         message.saveChanges();
         return message;
     }
 
-    private String buildBody(String clientName, CompanyProfile profile) {
-        String salutation = clientName == null || clientName.isBlank() ? "Érdeklődő" : clientName;
-        StringBuilder body = new StringBuilder("Tisztelt ").append(salutation).append("!\n\n")
-            .append("Csatoltan küldjük az Ön részére készített árajánlatot.\n\n")
-            .append("Amennyiben kérdése merülne fel, készséggel állunk rendelkezésére.\n\n")
-            .append("Üdvözlettel,\n");
+    private String buildSignature(CompanyProfile profile) {
+        StringBuilder signature = new StringBuilder("Üdvözlettel,");
         if (profile != null && profile.getOfferorName() != null && !profile.getOfferorName().isBlank()) {
-            body.append(profile.getOfferorName()).append('\n');
+            signature.append('\n').append(profile.getOfferorName());
         }
         if (profile != null && profile.getOfferorPhone() != null && !profile.getOfferorPhone().isBlank()) {
-            body.append("Telefon: ").append(profile.getOfferorPhone()).append('\n');
+            signature.append("\nTelefon: ").append(profile.getOfferorPhone());
         }
-        return body.toString();
+        return signature.toString();
     }
 }

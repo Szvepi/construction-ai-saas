@@ -39,7 +39,7 @@ public class EmailDraft {
     private String additionalNotes;
 
     @Column(name = "include_additional_notes", nullable = false)
-    private boolean includeAdditionalNotes = true;
+    private boolean includeAdditionalNotes;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

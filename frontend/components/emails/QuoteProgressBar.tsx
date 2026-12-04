@@ -3,6 +3,7 @@ export type QuoteProgressData = {
     analysisFresh: boolean;
     unresolvedWorkCount: number;
     unacknowledgedWarningCount: number;
+    openClarificationCount: number;
     lineItemCount: number;
     quoteReady: boolean;
     previewReady: boolean;
@@ -25,6 +26,7 @@ export function QuoteProgressBar({progress}: Props) {
     const workReviewComplete = progress.analysisComplete
         && progress.analysisFresh
         && progress.unresolvedWorkCount === 0
+        && progress.openClarificationCount === 0
         && progress.unacknowledgedWarningCount === 0;
     const currentStep = !progress.analysisComplete
         ? "analysis"
@@ -80,9 +82,11 @@ export function QuoteProgressBar({progress}: Props) {
         : currentStep === "work"
             ? !progress.analysisFresh
                 ? "A kiegészítő szöveg változott. Indíts új elemzést."
-                : progress.unresolvedWorkCount > 0
-                    ? `${progress.unresolvedWorkCount} felismert munka vár ellenőrzésre.`
-                    : `${progress.unacknowledgedWarningCount} figyelmeztetés vár ellenőrzésre.`
+                : progress.openClarificationCount > 0
+                    ? `${progress.openClarificationCount} pontosító kérdés vár válaszra.`
+                    : progress.unresolvedWorkCount > 0
+                        ? `${progress.unresolvedWorkCount} felismert munka vár ellenőrzésre.`
+                        : `${progress.unacknowledgedWarningCount} figyelmeztetés vár ellenőrzésre.`
             : currentStep === "quote"
                 ? progress.lineItemCount === 0
                     ? "Adj hozzá legalább egy ajánlati sort."
@@ -141,11 +145,13 @@ export function QuoteProgressBar({progress}: Props) {
                                     <span className="min-w-0 text-xs font-semibold text-slate-800">{step.label}</span>
                                 </span>
                                 <span className="ml-8 mt-0.5 block text-xs text-slate-500">
-                                    {step.id === "work" && isCurrent && progress.unresolvedWorkCount > 0
-                                        ? `${progress.unresolvedWorkCount} ellenőrizendő`
-                                        : step.id === "work" && isCurrent && progress.unacknowledgedWarningCount > 0
-                                            ? `${progress.unacknowledgedWarningCount} figyelmeztetés`
-                                            : stepState}
+                                    {step.id === "work" && isCurrent && progress.openClarificationCount > 0
+                                        ? `${progress.openClarificationCount} pontosítás vár válaszra`
+                                        : step.id === "work" && isCurrent && progress.unresolvedWorkCount > 0
+                                            ? `${progress.unresolvedWorkCount} ellenőrizendő`
+                                            : step.id === "work" && isCurrent && progress.unacknowledgedWarningCount > 0
+                                                ? `${progress.unacknowledgedWarningCount} figyelmeztetés`
+                                                : stepState}
                                 </span>
                             </button>
                         </li>

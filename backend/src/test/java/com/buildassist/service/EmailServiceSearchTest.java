@@ -1,21 +1,25 @@
 package com.buildassist.service;
 
-import com.buildassist.model.EmailCategory;
+import com.buildassist.dto.EmailDtos;
 import com.buildassist.model.Email;
+import com.buildassist.model.EmailCategory;
 import com.buildassist.model.EmailDraft;
-import com.buildassist.model.GmailConnection;
 import com.buildassist.model.EmailSource;
+import com.buildassist.model.GmailConnection;
+import com.buildassist.model.User;
 import com.buildassist.repository.EmailDraftRepository;
 import com.buildassist.repository.EmailRepository;
 import com.buildassist.repository.GmailConnectionRepository;
-import java.util.List;
-import java.util.Optional;
+import com.buildassist.repository.UserRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
@@ -42,6 +46,8 @@ class EmailServiceSearchTest {
     @Mock
     private GmailConnectionRepository gmailConnectionRepository;
     @Mock
+    private UserRepository userRepository;
+    @Mock
     private AiDraftService aiDraftService;
 
     private EmailService emailService;
@@ -52,7 +58,31 @@ class EmailServiceSearchTest {
                 emailRepository,
                 emailDraftRepository,
                 gmailConnectionRepository,
+                userRepository,
                 aiDraftService);
+    }
+
+    @Test
+    void manualRequestUsesAClassificationOriginAllowedByTheDatabase() {
+        User user = new User();
+        user.setId(5L);
+        when(userRepository.findById(5L)).thenReturn(Optional.of(user));
+        when(emailRepository.save(any(Email.class))).thenAnswer(invocation -> {
+            Email email = invocation.getArgument(0);
+            email.setId(41L);
+            return email;
+        });
+        when(emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(41L))
+                .thenReturn(Optional.empty());
+
+        emailService.createManualRequest(5L, new EmailDtos.CreateManualRequest(
+                "Ajánlatkérés", "Szobafestés", "client@example.test"));
+
+        ArgumentCaptor<Email> emailCaptor = ArgumentCaptor.forClass(Email.class);
+        verify(emailRepository).save(emailCaptor.capture());
+        assertEquals(EmailSource.MANUAL, emailCaptor.getValue().getSource());
+        assertEquals("MANUAL", emailCaptor.getValue().getClassificationQueueType());
+        assertEquals("MANUAL", emailCaptor.getValue().getClassificationOrigin());
     }
 
     @Test

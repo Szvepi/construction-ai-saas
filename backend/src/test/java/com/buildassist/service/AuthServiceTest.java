@@ -7,6 +7,7 @@ import com.buildassist.model.User;
 import com.buildassist.repository.AuthTokenRepository;
 import com.buildassist.repository.UserRepository;
 import com.buildassist.security.JwtTokenProvider;
+import jakarta.mail.Multipart;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +50,7 @@ class AuthServiceTest {
         AppProperties properties = new AppProperties();
         properties.getAuth().setFromAddress("noreply@example.test");
         authService = new AuthService(users, tokens, passwordEncoder, jwtTokenProvider,
-                mailSender, rateLimits, properties, "http://localhost:3000/");
+                mailSender, new MiraEmailTemplate(), rateLimits, properties, "http://localhost:3000/");
     }
 
     @Test
@@ -66,6 +67,17 @@ class AuthServiceTest {
 
         authService.register(" Person@Example.Test ", "long-enough-password", "127.0.0.1");
 
+        ArgumentCaptor<MimeMessage> messageCaptor = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender).send(messageCaptor.capture());
+        MimeMessage sentMessage = messageCaptor.getValue();
+        sentMessage.saveChanges();
+        assertTrue(sentMessage.isMimeType("multipart/alternative"), sentMessage.getContentType());
+        String messageContent = flattenContent(sentMessage.getContent());
+        assertTrue(messageContent.contains("MIRA"));
+        assertTrue(messageContent.contains("24"));
+        assertTrue(messageContent.contains("/auth/verify#token="));
+        assertTrue(messageContent.contains("<a href="));
+
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(users).saveAndFlush(userCaptor.capture());
         assertEquals("person@example.test", userCaptor.getValue().getEmail());
@@ -79,6 +91,17 @@ class AuthServiceTest {
         assertEquals(42L, savedToken.getUser().getId());
         assertEquals(64, savedToken.getTokenHash().length());
         assertNotEquals(RAW_TOKEN, savedToken.getTokenHash());
+    }
+
+    private static String flattenContent(Object content) throws Exception {
+        if (!(content instanceof Multipart multipart)) {
+            return content.toString();
+        }
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < multipart.getCount(); i++) {
+            text.append(flattenContent(multipart.getBodyPart(i).getContent()));
+        }
+        return text.toString();
     }
 
     @Test

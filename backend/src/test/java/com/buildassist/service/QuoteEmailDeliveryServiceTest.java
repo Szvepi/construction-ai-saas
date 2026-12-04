@@ -63,6 +63,7 @@ class QuoteEmailDeliveryServiceTest {
     private QuoteEmailDeliveryService service(String fromAddress) {
         AppProperties properties = new AppProperties();
         properties.getQuoteEmail().setFromAddress(fromAddress);
-        return new QuoteEmailDeliveryService(mailSender, new QuoteEmailMessageFactory(), properties);
+        return new QuoteEmailDeliveryService(
+                mailSender, new QuoteEmailMessageFactory(new MiraEmailTemplate()), properties);
     }
 }

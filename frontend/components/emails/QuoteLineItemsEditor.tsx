@@ -137,7 +137,9 @@ export function QuoteLineItemsEditor({
                         const calculatedQuantity = line?.userOverrideQuantity ?? line?.customerChargeQuantity;
 
                         return (
-                            <article key={item.lineItemId ?? index}
+                            <article
+                                id={item.lineItemId ? `quote-line-${item.lineItemId}` : undefined}
+                                key={item.lineItemId ?? index}
                                      className="rounded-xl border border-slate-200 bg-white p-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="min-w-0">

@@ -38,7 +38,8 @@ class QuoteSetupValidationServiceTest {
     void setUp() {
         service = new QuoteSetupValidationService(
                 companyProfileRepository, catalogItemRepository, new ObjectMapper());
-        when(companyProfileRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient()
+                .when(companyProfileRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
         when(catalogItemRepository.findAllByUserId(USER_ID)).thenReturn(List.of());
     }
 
@@ -144,6 +145,14 @@ class QuoteSetupValidationServiceTest {
                 .thenReturn(List.of(usable, zeroPrice, otherUsersItem));
 
         assertEquals(List.of(usable), service.requireReady(USER_ID));
+    }
+
+    @Test
+    void catalogForAnalysisDoesNotRequireCompanyProfileOrPricingCompatibleUnit() {
+        CatalogItem analysisCandidate = catalogItem(USER_ID, "1250", "bundle");
+        when(catalogItemRepository.findAllByUserId(USER_ID)).thenReturn(List.of(analysisCandidate));
+
+        assertEquals(List.of(analysisCandidate), service.catalogItemsForAnalysis(USER_ID));
     }
 
     @Test

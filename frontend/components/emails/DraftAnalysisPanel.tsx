@@ -255,7 +255,7 @@ export function DraftAnalysisPanel({
                         Mira a levél és az árjegyzék alapján javasol tételeket.
                     </p>
                 </div>
-                <Button onClick={onAnalyze} disabled={busy || !setupReady}>
+                <Button onClick={onAnalyze} disabled={busy}>
                     {busy ? "Elemzés folyamatban…" : draftId ? "Újraelemzés" : "AI-elemzés indítása"}
                 </Button>
             </div>
@@ -269,7 +269,7 @@ export function DraftAnalysisPanel({
                         {quoteSetupError
                             ? `A beállítások ellenőrzése nem sikerült: ${quoteSetupError}`
                             : quoteSetupStatus
-                                ? "AI-ajánlat csak hiánytalan céges adatokkal és használható árjegyzékkel készíthető."
+                                ? "Az előzetes AI-elemzés most is elindítható. PDF-ajánlat csak hiánytalan céges adatokkal és használható árjegyzékkel készíthető."
                                 : "Az ajánlatkészítési beállítások ellenőrzése folyamatban…"}
                     </p>
                     {(showCompanySetupLink || showCatalogSetupLink) && (
@@ -294,17 +294,15 @@ export function DraftAnalysisPanel({
                     )}
                     {quoteSetupError && (
                         <p className="mt-1 text-xs">
-                            Az új AI-elemzés a beállítás ellenőrzéséig nem indítható. A mentett piszkozat továbbra is
-                            megtekinthető és szerkeszthető.
+                            Az előzetes elemzés ettől függetlenül elindítható, de a PDF-előnézet és az e-mail-küldés
+                            a beállítások rendezéséig nem érhető el.
                         </p>
                     )}
                 </div>
             )}
 
-            {(setupReady || draftId) && (
-                <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                    {setupReady && (
-                        <div className="sm:col-span-2">
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
                             <label htmlFor={notesId} className="mb-2 block text-sm font-medium text-slate-700">
                                 Kiegészítés telefonos vagy helyszíni egyeztetés alapján:
                             </label>
@@ -337,7 +335,7 @@ export function DraftAnalysisPanel({
                                     {saveSuccess}
                                 </p>
                             )}
-                            {draftId && setupReady && (
+                            {draftId && (
                                 <label htmlFor={includeNotesId}
                                        className="mt-3 flex items-start gap-2.5 text-sm text-slate-700">
                                     <input
@@ -358,26 +356,23 @@ export function DraftAnalysisPanel({
                                     </span>
                                 </label>
                             )}
-                        </div>
-                    )}
-
-                    {draftId && (
-                        <div>
-                            <label htmlFor={clientNameId} className="mb-2 block text-sm font-medium text-slate-700">
-                                Ügyfél neve
-                            </label>
-                            <input
-                                id={clientNameId}
-                                value={clientName}
-                                onChange={(event) => onClientNameChange(event.target.value)}
-                                disabled={busy}
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50"
-                                placeholder="Ügyfél neve"
-                            />
-                        </div>
-                    )}
                 </div>
-            )}
+                {draftId && (
+                    <div>
+                        <label htmlFor={clientNameId} className="mb-2 block text-sm font-medium text-slate-700">
+                            Ügyfél neve
+                        </label>
+                        <input
+                            id={clientNameId}
+                            value={clientName}
+                            onChange={(event) => onClientNameChange(event.target.value)}
+                            disabled={busy}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50"
+                            placeholder="Ügyfél neve"
+                        />
+                    </div>
+                )}
+                </div>
 
             {draftId && (!analysisFresh || coverageItems.length > 0 || coverageWarnings.length > 0 || reviewWarnings.length > 0) && (
                 <section id="quote-coverage"
@@ -425,8 +420,11 @@ export function DraftAnalysisPanel({
                                     && (work.status === "NEEDS_REVIEW"
                                         || (work.status === "INCLUDED" && !work.userConfirmed));
                                 const linkedNames = (work.linkedLineItemIds ?? [])
-                                    .map((lineId) => lineItems.find((item) => item.lineItemId === lineId)?.name)
-                                    .filter((name): name is string => Boolean(name));
+                                    .map((lineId) => ({
+                                        lineId,
+                                        name: lineItems.find((item) => item.lineItemId === lineId)?.name,
+                                    }))
+                                    .filter((line): line is {lineId: string; name: string} => Boolean(line.name));
                                 return (
                                     <li key={work.workId} className="rounded-lg border border-amber-100 bg-white p-3">
                                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -441,7 +439,17 @@ export function DraftAnalysisPanel({
                                                 </p>
                                                 {linkedNames.length > 0 && (
                                                     <p className="mt-1 text-xs text-slate-500">
-                                                        Kapcsolódó sorok: {linkedNames.join(", ")}
+                                                        Kapcsolódó sorok: {linkedNames.map((line, index) => (
+                                                            <span key={line.lineId}>
+                                                                {index > 0 ? ", " : ""}
+                                                                <a
+                                                                    href={`#quote-line-${line.lineId}`}
+                                                                    className="font-medium text-brand-700 underline underline-offset-2"
+                                                                >
+                                                                    {line.name}
+                                                                </a>
+                                                            </span>
+                                                        ))}
                                                     </p>
                                                 )}
                                                 {work.calculationStatus && work.calculationStatus !== "VALID" && (

@@ -71,7 +71,7 @@ export function DraftPanel({
     const [clientName, setClientName] = useState("");
     const [recipientEmail, setRecipientEmail] = useState(email?.customerEmail ?? "");
     const [additionalNotes, setAdditionalNotes] = useState("");
-    const [includeAdditionalNotes, setIncludeAdditionalNotes] = useState(true);
+    const [includeAdditionalNotes, setIncludeAdditionalNotes] = useState(false);
     const [vatRegistered, setVatRegistered] = useState(false);
     const [taxRegime, setTaxRegime] = useState<GenerateDraftResponse["taxRegime"]>("AAM");
     const [vatRate, setVatRate] = useState<number | null>(null);
@@ -94,6 +94,7 @@ export function DraftPanel({
     const [body, setBody] = useState("");
     const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const scrollToPdfPreviewOnUpdate = useRef(false);
+    const [previewReviewed, setPreviewReviewed] = useState(false);
     const [busyAction, setBusyAction] = useState<DraftAction>(null);
     const [error, setError] = useState<string | null>(null);
     const [versionConflict, setVersionConflict] = useState(false);
@@ -138,6 +139,19 @@ export function DraftPanel({
         lineItems,
     }), [clientName, additionalNotes, includeAdditionalNotes, lineItems]);
     const isDirty = savedSnapshot !== null && currentSnapshot !== savedSnapshot;
+    const excludedWorkIds = useMemo(
+        () => new Set(coverageItems.filter((work) => work.status === "EXCLUDED").map((work) => work.workId)),
+        [coverageItems],
+    );
+    const openClarificationCount = (quoteSnapshot?.workItems ?? [])
+        .filter((work) => !excludedWorkIds.has(work.workId))
+        .reduce((count, work) => count + work.clarificationQuestions
+            .filter((question) => question.status !== "ANSWERED").length, 0);
+
+    function invalidatePreview() {
+        setPreviewGenerated(false);
+        setPreviewReviewed(false);
+    }
 
     useEffect(() => {
         onDirtyChange?.(isDirty);
@@ -154,6 +168,7 @@ export function DraftPanel({
             && taxConfigurationValid
             && analysisFresh
             && unresolvedWorkCount === 0
+            && openClarificationCount === 0
             && unacknowledgedWarningCount === 0,
         );
 
@@ -162,6 +177,7 @@ export function DraftPanel({
             analysisFresh,
             unresolvedWorkCount,
             unacknowledgedWarningCount,
+            openClarificationCount,
             lineItemCount: lineItems.length,
             quoteReady,
             previewReady: Boolean(previewGenerated && pdfUrl && !isDirty),
@@ -173,6 +189,7 @@ export function DraftPanel({
         coverageWarnings,
         draftId,
         quoteEmailSent,
+        openClarificationCount,
         isDirty,
         lineItems.length,
         netQuotePrice,
@@ -209,12 +226,12 @@ export function DraftPanel({
             const initialFields: DraftFields = {
                 clientName: currentEmail.draftEmail.clientName ?? "",
                 additionalNotes: currentEmail.draftEmail.additionalNotes ?? "",
-                includeAdditionalNotes: currentEmail.draftEmail.includeAdditionalNotes ?? true,
+                includeAdditionalNotes: currentEmail.draftEmail.includeAdditionalNotes ?? false,
                 lineItems: items,
             };
             setDraftId(currentEmail.draftEmail.draftId);
             setBody(currentEmail.draftEmail.draftBody);
-            setPreviewGenerated(false);
+            invalidatePreview();
             setPdfUrl(null);
             setClientName(initialFields.clientName);
             setAdditionalNotes(initialFields.additionalNotes);
@@ -256,13 +273,13 @@ export function DraftPanel({
             const emptyFields: DraftFields = {
                 clientName: "",
                 additionalNotes: currentEmail?.additionalNotes ?? "",
-                includeAdditionalNotes: true,
+                includeAdditionalNotes: false,
                 lineItems: [],
             };
             setDraftId(null);
             setBody("");
             setPdfUrl(null);
-            setPreviewGenerated(false);
+            invalidatePreview();
             setClientName(emptyFields.clientName);
             setAdditionalNotes(emptyFields.additionalNotes);
             setIncludeAdditionalNotes(emptyFields.includeAdditionalNotes);
@@ -310,16 +327,12 @@ export function DraftPanel({
         () => netQuotePrice,
         [netQuotePrice],
     );
-    const excludedWorkIds = new Set(
-        coverageItems.filter((work) => work.status === "EXCLUDED").map((work) => work.workId),
-    );
-    const hasOpenClarifications = (quoteSnapshot?.workItems ?? [])
-        .filter((work) => !excludedWorkIds.has(work.workId))
-        .some((work) => work.clarificationQuestions.some((question) => question.status !== "ANSWERED"));
+    const hasOpenClarifications = openClarificationCount > 0;
     const isQuoteRequest = email?.category === "QUOTE_REQUEST";
 
     async function analyze() {
-        if (draftId && isDirty && !window.confirm("Az új AI-elemzés felülírhatja a jelenlegi módosításokat. Folytatod?")) {
+        if (draftId && !window.confirm(
+            "Az új AI-elemzés frissíti a felismert munkákat. A változatlan munkákhoz tartozó, továbbra is érvényes lefedettségi döntések megmaradhatnak; a megváltozott ajánlati sorokat újra ellenőrizni kell. Folytatod?")) {
             return;
         }
         setBusyAction("analyze");
@@ -334,7 +347,7 @@ export function DraftPanel({
             const fields: DraftFields = {
                 clientName: data.clientName ?? "",
                 additionalNotes: data.additionalNotes ?? "",
-                includeAdditionalNotes: data.includeAdditionalNotes ?? true,
+                includeAdditionalNotes: data.includeAdditionalNotes ?? false,
                 lineItems: items,
             };
             setDraftId(data.draftId);
@@ -358,7 +371,7 @@ export function DraftPanel({
             setLineItems(items);
             setBody("");
             setPdfUrl(null);
-            setPreviewGenerated(false);
+            invalidatePreview();
             setSavedSnapshot(snapshot(fields));
         } catch (err) {
             setError(err instanceof ApiError ? err.message : "Az elemzés sikertelen");
@@ -388,7 +401,7 @@ export function DraftPanel({
         const fields: DraftFields = {
             clientName: data.clientName ?? "",
             additionalNotes: data.additionalNotes ?? "",
-            includeAdditionalNotes: data.includeAdditionalNotes ?? true,
+            includeAdditionalNotes: data.includeAdditionalNotes ?? false,
             lineItems: normalizeLineItems(data.lineItems),
         };
         setClientName(fields.clientName);
@@ -454,7 +467,7 @@ export function DraftPanel({
         setBusyAction("save");
         setError(null);
         setSaveSuccess(null);
-        setPreviewGenerated(false);
+        invalidatePreview();
         try {
             const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/${draftId}/clarifications`, {
                 method: "POST",
@@ -532,7 +545,7 @@ export function DraftPanel({
     }
 
     function updateLineItem(index: number, value: string | number) {
-        setPreviewGenerated(false);
+        invalidatePreview();
         const currentItem = lineItems[index];
         if (currentItem && String(currentItem.quantity ?? "") !== String(value)) {
             setCoverageItems((current) => current.map((work) =>
@@ -551,7 +564,7 @@ export function DraftPanel({
     }
 
     function updateUnitPrice(index: number, value: string) {
-        setPreviewGenerated(false);
+        invalidatePreview();
         setLineItems((current) => current.map((item, currentIndex) => currentIndex === index
             ? {
                 ...item,
@@ -565,7 +578,7 @@ export function DraftPanel({
     }
 
     function updateCalculationParameter(lineIndex: number, parameterIndex: number, value: string) {
-        setPreviewGenerated(false);
+        invalidatePreview();
         setLineItems((current) => current.map((item, index) => {
             if (index !== lineIndex) return item;
             const parameters = [...(item.calculationParameters ?? [])];
@@ -589,7 +602,7 @@ export function DraftPanel({
     }
 
     function rejectAssumption(lineIndex: number, parameterIndex: number) {
-        setPreviewGenerated(false);
+        invalidatePreview();
         setLineItems((current) => current.map((item, index) => {
             if (index !== lineIndex) return item;
             const parameters = [...(item.calculationParameters ?? [])];
@@ -610,7 +623,7 @@ export function DraftPanel({
     }
 
     function approveAssumptions(index: number, approved: boolean) {
-        setPreviewGenerated(false);
+        invalidatePreview();
         setLineItems((current) => current.map((item, currentIndex) => currentIndex === index
             ? {
                 ...item,
@@ -634,7 +647,7 @@ export function DraftPanel({
         setError(null);
         setSaveSuccess(null);
         setSavedCoverageDecisionId(null);
-        setPreviewGenerated(false);
+        invalidatePreview();
         try {
             const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/${draftId}/coverage/${encodeURIComponent(issueId)}`, {
                 method: "PUT",
@@ -654,9 +667,10 @@ export function DraftPanel({
         }
     }
 
-    async function preview(): Promise<boolean> {
+    async function preview(markReviewed: boolean): Promise<boolean> {
         if (!draftId) return false;
         const payload = buildPayload();
+        setPreviewReviewed(false);
         setBusyAction("preview");
         setError(null);
         setSaveSuccess(null);
@@ -669,9 +683,10 @@ export function DraftPanel({
             setBody(data.draftBody ?? "");
             applySavedDraft(data);
             const pdf = await apiFetchBlob(`/api/drafts/${draftId}/pdf`);
-            scrollToPdfPreviewOnUpdate.current = true;
+            scrollToPdfPreviewOnUpdate.current = markReviewed;
             setPdfUrl(URL.createObjectURL(pdf));
             setPreviewGenerated(true);
+            setPreviewReviewed(markReviewed);
             return true;
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
@@ -814,7 +829,7 @@ export function DraftPanel({
         }
         const saved = await save();
         if (!saved) return;
-        if (!body && !(await preview())) return;
+        if (!previewGenerated && !(await preview(false))) return;
         setBusyAction("save");
         setError(null);
         let shouldFinalize = false;
@@ -930,17 +945,17 @@ export function DraftPanel({
                 onAnalyze={analyze}
                 onSaveAdditionalNotes={saveAdditionalNotes}
                 onClientNameChange={(value) => {
-                    setPreviewGenerated(false);
+                    invalidatePreview();
                     setClientName(value);
                 }}
                 onAdditionalNotesChange={(value) => {
-                    setPreviewGenerated(false);
+                    invalidatePreview();
                     if (value !== additionalNotes) setAnalysisFresh(false);
                     setSaveSuccess(null);
                     setAdditionalNotes(value);
                 }}
                 onIncludeAdditionalNotesChange={(value) => {
-                    setPreviewGenerated(false);
+                    invalidatePreview();
                     setIncludeAdditionalNotes(value);
                 }}
                 onSetWorkDecision={(workId, status, lineItemId) => {
@@ -974,6 +989,7 @@ export function DraftPanel({
                         draftId={draftId}
                         lineItemCount={lineItems.length}
                         hasOpenClarifications={hasOpenClarifications}
+                        previewReviewed={previewReviewed && !isDirty}
                         busyAction={busyAction}
                         isDirty={isDirty}
                         quoteEmailSent={quoteEmailSent}
@@ -986,7 +1002,7 @@ export function DraftPanel({
                         grossTotal={grossTotal}
                         taxConfigurationValid={taxConfigurationValid}
                         onSave={save}
-                        onPreview={preview}
+                        onPreview={() => preview(true)}
                         onSendQuoteEmail={sendQuoteEmail}
                     />
                 </>

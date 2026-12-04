@@ -9,7 +9,7 @@ export function middleware(req: NextRequest) {
   if (
     pathname === "/" ||
     pathname === "/landing-contractor.png" ||
-    pathname === "/landing-house.png" ||
+    pathname === "/landing-house_2.png" ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
     pathname.startsWith("/static") ||

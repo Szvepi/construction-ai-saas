@@ -46,7 +46,7 @@ function ProductPreview() {
     <div className={styles.heroVisual} aria-hidden="true">
       <div className={styles.heroOrb} />
       <div className={styles.heroHouse}>
-        <Image src="/landing-house.png" alt="" fill sizes="(max-width: 700px) 100vw, 60vw" priority />
+        <Image src="/landing-house_2.png" alt="" fill sizes="(max-width: 700px) 100vw, 60vw" priority />
       </div>
       <div className={styles.preview}>
         <div className={styles.previewSidebar}>

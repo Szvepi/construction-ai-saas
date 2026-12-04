@@ -123,6 +123,9 @@ class AiDraftServiceCoverageTest {
                 .when(quoteSetupValidationService.requireReady(USER_ID))
                 .thenReturn(List.of(catalogItem));
         org.mockito.Mockito.lenient()
+                .when(quoteSetupValidationService.catalogItemsForAnalysis(USER_ID))
+                .thenReturn(List.of(catalogItem));
+        org.mockito.Mockito.lenient()
                 .when(quoteSetupValidationService.isUsableCatalogItem(
                         eq(USER_ID), any(CatalogItem.class)))
                 .thenReturn(true);
@@ -141,7 +144,8 @@ class AiDraftServiceCoverageTest {
             return draft;
         });
         org.mockito.Mockito.lenient()
-                .when(companyProfileRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+                .when(companyProfileRepository.findByUserId(USER_ID))
+                .thenReturn(Optional.of(completeAamProfile()));
         org.mockito.Mockito.lenient()
                 .when(emailDraftRepository.findById(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
@@ -195,26 +199,31 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
-    void incompleteSetupBlocksBothAiEntryPointsBeforeModelOrDraftPersistence() {
+    void incompleteSetupAllowsAnalysisButBlocksFinalization() throws Exception {
         org.mockito.Mockito.doThrow(new QuoteSetupIncompleteException(
                         List.of("COMPANY_PROFILE", "CATALOG")))
                 .when(quoteSetupValidationService).requireReady(USER_ID);
+        when(quoteSetupValidationService.catalogItemsForAnalysis(USER_ID)).thenReturn(List.of());
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of()), eq(null)))
+                .thenReturn(validExtraction());
 
-        assertThrows(QuoteSetupIncompleteException.class,
-                () -> aiDraftService.analyzeEmail(EMAIL_ID, USER_ID));
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+
+        assertEquals(DRAFT_ID, analysis.draftId());
+        verify(aiQuoteExtractionService).extract(eq(email), eq(List.of()), eq(null));
         assertThrows(QuoteSetupIncompleteException.class,
                 () -> aiDraftService.generateAndSaveDraft(EMAIL_ID, USER_ID));
 
-        verify(aiQuoteExtractionService, never()).extract(any(), any(), any());
-        verify(emailRepository, never()).findByIdAndGmailConnectionUserId(anyLong(), anyLong());
-        verify(emailDraftRepository, never()).save(any(EmailDraft.class));
+        verify(quoteSetupValidationService).requireReady(USER_ID);
     }
 
     @Test
-    void directGenerationControllersCannotBypassTheSetupGuard() {
+    void analysisControllerAllowsIncompleteSetupButGenerationControllerKeepsItsGuard() throws Exception {
         org.mockito.Mockito.doThrow(new QuoteSetupIncompleteException(
                         List.of("COMPANY_PROFILE", "CATALOG")))
                 .when(quoteSetupValidationService).requireReady(USER_ID);
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(validExtraction());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, "test"));
 
@@ -222,16 +231,77 @@ class AiDraftServiceCoverageTest {
             EmailDraftController analyzeController = new EmailDraftController(aiDraftService);
             DraftController generateController = new DraftController(new DraftService(), aiDraftService);
 
-            assertThrows(QuoteSetupIncompleteException.class,
-                    () -> analyzeController.analyze(EMAIL_ID, new DraftDtos.AnalyzeRequest(null)));
+            assertEquals(DRAFT_ID,
+                    analyzeController.analyze(EMAIL_ID, new DraftDtos.AnalyzeRequest(null)).getBody().draftId());
             assertThrows(QuoteSetupIncompleteException.class,
                     () -> generateController.generate(EMAIL_ID));
 
-            verify(aiQuoteExtractionService, never()).extract(any(), any(), any());
-            verify(emailDraftRepository, never()).save(any(EmailDraft.class));
+            verify(aiQuoteExtractionService).extract(eq(email), eq(List.of(catalogItem)), eq(null));
+            verify(emailDraftRepository).save(any(EmailDraft.class));
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void preservesCoverageDecisionOnlyWhenTheAnalyzedWorkAndItsLineAreUnchanged() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(validExtraction());
+        DraftDtos.AnalysisResponse first = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.CoverageWorkItem work = aiDraftService.getCoverage(DRAFT_ID, USER_ID)
+                .workItems().getFirst();
+        DraftDtos.SaveDraftRequest unchanged = new DraftDtos.SaveDraftRequest(
+                first.clientName(), first.lineItems(), null, false, first.draftVersion());
+        aiDraftService.updateCoverageDecision(DRAFT_ID, work.workId(),
+                new AiDtos.CoverageDecisionRequest(
+                        AiDtos.CoverageStatus.INCLUDED, first.lineItems().getFirst().lineItemId(), unchanged),
+                USER_ID);
+        assertTrue(savedDraft.getCoverageDecisionsJson().contains("INCLUDED"));
+        DraftQuoteSnapshot beforeReanalysis = snapshotService.load(savedDraft);
+
+        DraftDtos.AnalysisResponse refreshed = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+
+        DraftQuoteSnapshot.QuoteWorkSnapshot priorWork = first.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.QuoteWorkSnapshot newWork = refreshed.quoteSnapshot().workItems().getFirst();
+        assertEquals(priorWork.source(), newWork.source());
+        assertEquals(priorWork.originalRequest(), newWork.originalRequest());
+        assertEquals(priorWork.sourceEvidence(), newWork.sourceEvidence());
+        assertEquals(priorWork.customerRequestedUnit(), newWork.customerRequestedUnit());
+        assertEquals(priorWork.customerRequestedQuantity(), newWork.customerRequestedQuantity());
+        assertEquals(priorWork.settlementMode(), newWork.settlementMode());
+        assertEquals(priorWork.explicitlyRequested(), newWork.explicitlyRequested());
+        DraftQuoteSnapshot.QuoteLineSnapshot oldLine = beforeReanalysis.lineItems().getFirst();
+        DraftQuoteSnapshot.QuoteLineSnapshot newLine = refreshed.quoteSnapshot().lineItems().getFirst();
+        assertEquals(oldLine.catalogItemId(), newLine.catalogItemId());
+        assertEquals(oldLine.calculationPlan(), newLine.calculationPlan());
+        assertEquals(oldLine.calculationResult(), newLine.calculationResult());
+        assertEquals(oldLine.requirements().size(), newLine.requirements().size());
+        AiDtos.CoverageWorkItem retained = aiDraftService.getCoverage(DRAFT_ID, USER_ID)
+                .workItems().getFirst();
+        assertNotEquals(work.workId(), retained.workId());
+        assertEquals(AiDtos.CoverageStatus.INCLUDED, retained.status());
+        assertTrue(retained.userConfirmed(), savedDraft.getCoverageDecisionsJson());
+        assertEquals(refreshed.lineItems().getFirst().lineItemId(), retained.linkedLineItemId());
+    }
+
+    @Test
+    void clearsCoverageDecisionWhenTheAnalyzedLineChanges() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(validExtraction())
+                .thenReturn(invalidOperationExtraction());
+        DraftDtos.AnalysisResponse first = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.CoverageWorkItem work = aiDraftService.getCoverage(DRAFT_ID, USER_ID)
+                .workItems().getFirst();
+        DraftDtos.SaveDraftRequest unchanged = new DraftDtos.SaveDraftRequest(
+                first.clientName(), first.lineItems(), null, false, first.draftVersion());
+        aiDraftService.updateCoverageDecision(DRAFT_ID, work.workId(),
+                new AiDtos.CoverageDecisionRequest(
+                        AiDtos.CoverageStatus.INCLUDED, first.lineItems().getFirst().lineItemId(), unchanged),
+                USER_ID);
+
+        aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+
+        assertFalse(aiDraftService.getCoverage(DRAFT_ID, USER_ID).workItems().getFirst().userConfirmed());
     }
 
     @Test
@@ -843,6 +913,23 @@ class AiDraftServiceCoverageTest {
                                 null, null, "Darabszám alapján.", List.of())),
                         List.of(), List.of())),
                 List.of(), List.of());
+    }
+
+    private CompanyProfile completeAamProfile() {
+        CompanyProfile profile = new CompanyProfile();
+        profile.setCompanyName("Minta Kft.");
+        profile.setLegalForm("Kft.");
+        profile.setTaxNumber("12345676-1-12");
+        profile.setCountry("Magyarország");
+        profile.setPostalCode("1011");
+        profile.setCity("Budapest");
+        profile.setStreetName("Fő");
+        profile.setStreetType("utca");
+        profile.setHouseNumber("1");
+        profile.setTaxRegime("AAM");
+        profile.setVatRegistered(false);
+        profile.setVatRate(null);
+        return profile;
     }
 
     private void configureCrushedStoneCatalog(CatalogParameterDefault thicknessDefault) throws Exception {

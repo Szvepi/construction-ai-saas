@@ -48,16 +48,24 @@ const DRAFT_STATUS_MAP = {
     SENT: {label: "Elküldve", className: "border-violet-100 bg-violet-50 text-violet-700"},
 } as const;
 
-function readSearchState(): SearchState {
+function readSearchState(showGmailCategories: boolean): SearchState {
     const params = new URLSearchParams(window.location.search);
     const rawPage = Number(params.get("page"));
     const rawSize = Number(params.get("size"));
-    const category = params.get("category");
+    const requestedCategory = params.get("category");
     const direction = params.get("direction");
+    const category: CategoryFilter = requestedCategory === "QUOTE_REQUEST"
+        || requestedCategory === "OTHER"
+        || requestedCategory === "SPAM"
+        || requestedCategory === "CLASSIFICATION_REVIEW"
+        ? requestedCategory
+        : "";
+    const gmailOnlyCategory = category === "OTHER"
+        || category === "SPAM"
+        || category === "CLASSIFICATION_REVIEW";
     return {
         q: params.get("q") ?? "",
-        category: category === "QUOTE_REQUEST" || category === "OTHER" || category === "SPAM"
-            || category === "CLASSIFICATION_REVIEW" ? category : "",
+        category: gmailOnlyCategory && !showGmailCategories ? "" : category,
         draftStatus: params.get("draftStatus") === "REVIEW" ? "REVIEW" : "",
         page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
         size: Number.isInteger(rawSize) && rawSize >= 1 && rawSize <= 100 ? rawSize : PAGE_SIZE,
@@ -106,21 +114,22 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
     const [reclassifying, setReclassifying] = useState(false);
     const [classificationMessage, setClassificationMessage] = useState<string | null>(null);
     const requestId = useRef(0);
+    const showGmailCategories = gmailEnabled && gmailConnected;
 
     useEffect(() => {
-        const initial = readSearchState();
+        const initial = readSearchState(showGmailCategories);
         setSearchState(initial);
         setSearchInput(initial.q);
         setInitialized(true);
 
         function restoreFromUrl() {
-            const next = readSearchState();
+            const next = readSearchState(showGmailCategories);
             setSearchState(next);
             setSearchInput(next.q);
         }
         window.addEventListener("popstate", restoreFromUrl);
         return () => window.removeEventListener("popstate", restoreFromUrl);
-    }, []);
+    }, [showGmailCategories]);
 
     const updateSearchState = useCallback((next: SearchState, replace = false) => {
         setSearchState(next);
@@ -166,14 +175,21 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
         return () => controller.abort();
     }, [initialized, refreshKey, router, searchState]);
 
-    const tabs = useMemo<Tab[]>(() => [
-        {id: "all", label: "Összes", count: totalCategoryCount, category: "", draftStatus: ""},
-        {id: "quotes", label: "Ajánlatkérések", count: (data) => data.categoryCounts.QUOTE_REQUEST ?? 0, category: "QUOTE_REQUEST", draftStatus: ""},
-        {id: "review", label: "Ellenőrzésre vár", count: (data) => data.reviewCount ?? 0, category: "", draftStatus: "REVIEW"},
-        {id: "classification-review", label: "Besorolás ellenőrzése", count: (data) => data.categoryCounts.CLASSIFICATION_REVIEW ?? 0, category: "CLASSIFICATION_REVIEW", draftStatus: ""},
-        {id: "other", label: "Egyéb", count: (data) => data.categoryCounts.OTHER ?? 0, category: "OTHER", draftStatus: ""},
-        {id: "spam", label: "Spam", count: (data) => data.categoryCounts.SPAM ?? 0, category: "SPAM", draftStatus: ""},
-    ], []);
+    const tabs = useMemo<Tab[]>(() => {
+        const availableTabs: Tab[] = [
+            {id: "all", label: "Összes", count: totalCategoryCount, category: "", draftStatus: ""},
+            {id: "quotes", label: "Ajánlatkérések", count: (data) => data.categoryCounts.QUOTE_REQUEST ?? 0, category: "QUOTE_REQUEST", draftStatus: ""},
+            {id: "review", label: "Ellenőrzésre vár", count: (data) => data.reviewCount ?? 0, category: "", draftStatus: "REVIEW"},
+        ];
+        if (showGmailCategories) {
+            availableTabs.push(
+                {id: "classification-review", label: "Besorolás ellenőrzése", count: (data) => data.categoryCounts.CLASSIFICATION_REVIEW ?? 0, category: "CLASSIFICATION_REVIEW", draftStatus: ""},
+                {id: "other", label: "Egyéb", count: (data) => data.categoryCounts.OTHER ?? 0, category: "OTHER", draftStatus: ""},
+                {id: "spam", label: "Spam", count: (data) => data.categoryCounts.SPAM ?? 0, category: "SPAM", draftStatus: ""},
+            );
+        }
+        return availableTabs;
+    }, [showGmailCategories]);
     const activeTab = searchState.draftStatus === "REVIEW"
         ? "review"
         : searchState.category === "QUOTE_REQUEST"
@@ -298,14 +314,14 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                         </svg>
                         {searchState.direction === "desc" ? "Legújabb elöl" : "Legrégebbi elöl"}
                     </button>}
-                    <button
+                    {showGmailCategories && <button
                         type="button"
                         onClick={() => void handleReclassify()}
-                        disabled={reclassifying || !gmailConnected}
+                        disabled={reclassifying}
                         className="inline-flex h-10 items-center justify-center rounded-xl border border-brand-200 bg-brand-50 px-3 text-sm font-medium text-brand-700 transition hover:bg-brand-100 disabled:opacity-50"
                     >
                         {reclassifying ? "Sorba állítás…" : "Régi levelek újraosztályozása"}
-                    </button>
+                    </button>}
                 </div>
 
                 {classificationMessage && (

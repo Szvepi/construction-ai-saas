@@ -3,6 +3,6 @@ package com.buildassist.exception;
 public class InvalidCredentialsException extends RuntimeException {
 
     public InvalidCredentialsException() {
-        super("Invalid email or password");
+        super("Helytelen felhasználónév vagy jelszó.");
     }
 }

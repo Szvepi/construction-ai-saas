@@ -10,7 +10,9 @@ import com.buildassist.repository.AuthTokenRepository;
 import com.buildassist.repository.UserRepository;
 import com.buildassist.security.JwtTokenProvider;
 import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -44,6 +46,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final JavaMailSender mailSender;
+    private final MiraEmailTemplate emailTemplate;
     private final AuthRateLimitService rateLimits;
     private final AppProperties.Auth authProperties;
     private final String frontendUrl;
@@ -54,6 +57,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtTokenProvider jwtTokenProvider,
             JavaMailSender mailSender,
+            MiraEmailTemplate emailTemplate,
             AuthRateLimitService rateLimits,
             AppProperties appProperties,
             @Value("${app.frontend-url:http://localhost:3000}") String frontendUrl) {
@@ -62,6 +66,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
         this.mailSender = mailSender;
+        this.emailTemplate = emailTemplate;
         this.rateLimits = rateLimits;
         this.authProperties = appProperties.getAuth();
         this.frontendUrl = frontendUrl.replaceAll("/+$", "");
@@ -172,16 +177,42 @@ public class AuthService {
         boolean verification = type == AuthToken.TokenType.VERIFY_EMAIL;
         String path = verification ? "/auth/verify" : "/auth/reset-password";
         String subject = verification ? "MIRA e-mail-cím megerősítése" : "MIRA jelszó-visszaállítás";
-        String action = verification ? "E-mail-cím megerősítése" : "Új jelszó beállítása";
         String link = frontendUrl + path + "#token=" + rawToken;
+        String title = verification ? "Erősítsd meg az e-mail-címed" : "Állíts be új jelszót";
+        String introduction = verification
+                ? "Köszönjük, hogy regisztráltál a MIRÁ-ra. A fiókod aktiválásához erősítsd meg az e-mail-címed."
+                : "Jelszó-visszaállítási kérelmet kaptunk a MIRA-fiókodhoz. Az alábbi gombbal új jelszót állíthatsz be.";
+        String action = verification ? "E-mail-cím megerősítése" : "Jelszó beállítása";
+        String expiry = verification
+                ? "A hivatkozás " + authProperties.getVerificationTokenHours() + " óráig érvényes."
+                : "A hivatkozás " + authProperties.getPasswordResetTokenMinutes() + " percig érvényes.";
+        String plainText = "Szia!\n\n" + introduction + "\n\n" + action + ":\n" + link
+                + "\n\n" + expiry + "\n\nHa nem te kérted ezt, hagyd figyelmen kívül ezt a levelet."
+                + "\n\nMIRA | Ajánlatkészítés egyszerűbben";
+        String htmlText = emailTemplate.render(
+                title,
+                "FIÓKBIZTONSÁG",
+                title,
+                introduction,
+                action,
+                link,
+                expiry,
+                "Ha nem te kezdeményezted ezt a műveletet, hagyd figyelmen kívül ezt az e-mailt. A fiókod biztonságban marad.",
+                null);
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
             helper.setFrom(authProperties.getFromAddress());
             helper.setTo(recipient);
             helper.setSubject(subject);
-            helper.setText("Szia!\n\n" + action + " az alábbi hivatkozással:\n" + link
-                    + "\n\nHa nem te kérted ezt, hagyd figyelmen kívül ezt a levelet.", false);
+            MimeBodyPart plainPart = new MimeBodyPart();
+            plainPart.setText(plainText, StandardCharsets.UTF_8.name());
+            MimeBodyPart htmlPart = new MimeBodyPart();
+            htmlPart.setContent(htmlText, "text/html; charset=UTF-8");
+            MimeMultipart content = new MimeMultipart("alternative");
+            content.addBodyPart(plainPart);
+            content.addBodyPart(htmlPart);
+            message.setContent(content);
             mailSender.send(message);
         } catch (MessagingException exception) {
             throw new IllegalStateException("A fiókhoz tartozó e-mailt nem sikerült elküldeni.", exception);
