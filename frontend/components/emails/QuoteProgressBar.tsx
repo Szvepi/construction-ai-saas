@@ -76,6 +76,7 @@ export function QuoteProgressBar({progress}: Props) {
         progress.quoteReady,
         progress.quoteEmailSent,
     ].filter(Boolean).length;
+    const progressPercent = Math.round(requiredDoneCount / 4 * 100);
 
     const currentMessage = currentStep === "analysis"
         ? "Indítsd el az e-mail AI-elemzését."
@@ -104,61 +105,83 @@ export function QuoteProgressBar({progress}: Props) {
     return (
         <section
             aria-label="Ajánlatkészítés előrehaladása"
-            className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+            className="mb-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
         >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900">Ajánlatkészítés</h2>
-                <span className="text-xs font-medium text-slate-500">
-                    {requiredDoneCount}/4 kötelező lépés kész
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+                <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Ajánlatkészítés</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">A PDF-előnézet opcionális</p>
+                </div>
+                <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+                    {requiredDoneCount}/4 kötelező lépés
                 </span>
             </div>
-            <ol className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-5">
+            <div
+                className="mx-4 mt-4 h-2 overflow-hidden rounded-full bg-slate-100 sm:mx-5"
+                role="progressbar"
+                aria-label="Kötelező lépések előrehaladása"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPercent}
+                aria-valuetext={`${requiredDoneCount} a 4 kötelező lépésből kész`}
+            >
+                <div
+                    className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-700 transition-[width] duration-500"
+                    style={{width: `${progressPercent}%`}}
+                />
+            </div>
+            <ol className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-5 sm:gap-3 sm:p-5">
                 {steps.map((step, index) => {
                     const isCurrent = step.id === currentStep;
                     const stepState = step.done ? "Kész" : step.optional ? "Opcionális" : isCurrent ? "Te következel" : "Hátravan";
-                    const barClass = step.done
-                        ? "bg-emerald-500"
+                    const cardClass = step.done
+                        ? "border-emerald-200 bg-emerald-50/70 hover:border-emerald-300"
                         : isCurrent
-                            ? "bg-brand-600"
-                            : "bg-slate-200";
+                            ? "border-brand-300 bg-brand-50 shadow-sm ring-1 ring-brand-100"
+                            : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50";
                     const numberClass = step.done
-                        ? "bg-emerald-100 text-emerald-800"
+                        ? "bg-emerald-500 text-white"
                         : isCurrent
-                            ? "bg-brand-100 text-brand-800"
+                            ? "bg-brand-600 text-white shadow-sm"
                             : "bg-slate-100 text-slate-500";
+                    const stateClass = step.done
+                        ? "text-emerald-700"
+                        : isCurrent
+                            ? "text-brand-700"
+                            : "text-slate-500";
 
                     return (
                         <li key={step.id} className="min-w-0">
                             <button
                                 type="button"
-                                aria-label={`${index + 1}. lépés: ${step.label}. ${stepState}.`}
+                                aria-label={`${index + 1}. lépés: ${step.label}. ${stepState}${step.optional ? ", opcionális" : ""}.`}
                                 aria-current={isCurrent ? "step" : undefined}
                                 onClick={() => scrollToStep(step.targetId)}
-                                className="w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
+                                className={`flex h-full w-full min-w-0 items-start gap-2.5 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${cardClass}`}
                             >
-                                <span className={`block h-1.5 rounded-full ${barClass}`}/>
-                                <span className="mt-2 flex items-center gap-2">
-                                    <span
-                                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${numberClass}`}>
-                                        {step.done ? "✓" : index + 1}
-                                    </span>
-                                    <span className="min-w-0 text-xs font-semibold text-slate-800">{step.label}</span>
+                                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${numberClass}`}>
+                                    {step.done ? "✓" : index + 1}
                                 </span>
-                                <span className="ml-8 mt-0.5 block text-xs text-slate-500">
-                                    {step.id === "work" && isCurrent && progress.openClarificationCount > 0
-                                        ? `${progress.openClarificationCount} pontosítás vár válaszra`
-                                        : step.id === "work" && isCurrent && progress.unresolvedWorkCount > 0
-                                            ? `${progress.unresolvedWorkCount} ellenőrizendő`
-                                            : step.id === "work" && isCurrent && progress.unacknowledgedWarningCount > 0
-                                                ? `${progress.unacknowledgedWarningCount} figyelmeztetés`
-                                                : stepState}
+                                <span className="min-w-0">
+                                    <span className="block text-xs font-semibold leading-5 text-slate-800">{step.label}</span>
+                                    <span className={`mt-0.5 block text-[11px] leading-4 ${stateClass}`}>
+                                        {step.id === "work" && isCurrent && progress.openClarificationCount > 0
+                                            ? `${progress.openClarificationCount} pontosítás vár válaszra`
+                                            : step.id === "work" && isCurrent && progress.unresolvedWorkCount > 0
+                                                ? `${progress.unresolvedWorkCount} ellenőrizendő`
+                                                : step.id === "work" && isCurrent && progress.unacknowledgedWarningCount > 0
+                                                    ? `${progress.unacknowledgedWarningCount} figyelmeztetés`
+                                                    : stepState}
+                                    </span>
                                 </span>
                             </button>
                         </li>
                     );
                 })}
             </ol>
-            <p role="status" className="mt-3 text-sm text-slate-600">{currentMessage}</p>
+            <p role="status" className="mx-4 mb-4 rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-600 sm:mx-5 sm:mb-5">
+                {currentMessage}
+            </p>
         </section>
     );
 }
