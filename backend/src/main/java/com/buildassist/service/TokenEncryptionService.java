@@ -58,7 +58,7 @@ public class TokenEncryptionService {
         try {
             byte[] decoded = Base64.getDecoder().decode(ciphertext);
             if (decoded.length < IV_LENGTH) {
-                throw new IllegalArgumentException("Ciphertext too short");
+                throw new IllegalArgumentException("A Gmail-token titkosított adata érvénytelen.");
             }
             byte[] iv = new byte[IV_LENGTH];
             System.arraycopy(decoded, 0, iv, 0, IV_LENGTH);

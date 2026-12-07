@@ -94,6 +94,67 @@ class DraftQuoteLineEditorTest {
         assertEquals(CalculationStatus.VALID, confirmed.calculationResult().status());
     }
 
+    @Test
+    void repairsAnUnambiguousOutputReferenceOnAnExistingDraftWhenValuesAreSaved() {
+        DraftQuoteSnapshot.QuoteLineSnapshot line = missingThicknessLine();
+        CalculationPlan brokenPlan = new CalculationPlan(
+                line.calculationPlan().inputs(), line.calculationPlan().steps(),
+                "missing-result", line.calculationPlan().reviewReasons());
+
+        DraftQuoteSnapshot.QuoteLineSnapshot edited = new DraftQuoteLineEditor().apply(
+                withPlan(line, brokenPlan), List.of(
+                        new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                        new CalculationParameter("thickness", new BigDecimal("0.15"), "m",
+                                "USER_OVERRIDE", true)), false);
+
+        assertEquals("volume", edited.calculationPlan().outputReference());
+        assertEquals(CalculationStatus.ESTIMATE, edited.calculationResult().status());
+        assertEquals(0, new BigDecimal("6.75").compareTo(edited.customerChargeQuantity().value()));
+    }
+
+    @Test
+    void manualQuantityCanReplaceAnInvalidCalculationPlan() {
+        DraftQuoteSnapshot.QuoteLineSnapshot line = missingThicknessLine();
+        CalculationPlan brokenPlan = new CalculationPlan(
+                line.calculationPlan().inputs(), line.calculationPlan().steps(),
+                "missing-result", line.calculationPlan().reviewReasons());
+
+        DraftQuoteSnapshot.QuoteLineSnapshot edited = new DraftQuoteLineEditor()
+                .applyManualQuantityOverride(withPlan(line, brokenPlan), new BigDecimal("14"));
+
+        assertEquals(CalculationStatus.VALID, edited.calculationResult().status());
+        assertEquals("manualDirect", edited.calculationPlan().outputReference());
+        assertEquals(0, new BigDecimal("14").compareTo(edited.customerChargeQuantity().value()));
+        assertEquals(0, new BigDecimal("14").compareTo(
+                edited.requirements().getFirst().customerChargeQuantity().value()));
+        assertEquals(InputSource.USER_OVERRIDE, edited.calculationPlan().inputs().getFirst().source());
+        assertEquals(true, edited.explanation().contains("kézzel adtad meg"));
+    }
+
+    @Test
+    void manualQuantityDoesNotChargeNonChargeableOtherRequirements() {
+        DraftQuoteSnapshot.QuoteLineSnapshot line = missingThicknessLine();
+        DraftQuoteSnapshot.RequirementSnapshot otherRequirement =
+                new DraftQuoteSnapshot.RequirementSnapshot(
+                        "req-other", ChargeComponent.OTHER, null, null, null,
+                        new BigDecimal("1000"), null);
+        DraftQuoteSnapshot.QuoteLineSnapshot nonChargeable = new DraftQuoteSnapshot.QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), List.of(otherRequirement), line.calculationPlan(),
+                line.calculationResult(), line.requiredQuantity(), line.procurementQuantity(),
+                line.customerChargeQuantity(), line.userOverrideQuantity(), line.assumptionsApproved(),
+                line.approvedFingerprint(), line.explanation(), line.netLineTotal(), false,
+                line.procurementPackageCount(), line.assumptions(), line.procurementOutputReference(),
+                line.procurementPackageCountReference(), line.manualNetUnitPrice(),
+                line.manualPriceReason(), line.userOverrideLine());
+
+        DraftQuoteSnapshot.QuoteLineSnapshot edited =
+                new DraftQuoteLineEditor().applyManualQuantityOverride(nonChargeable, new BigDecimal("14"));
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                edited.requirements().getFirst().customerChargeQuantity().value()));
+    }
+
     private DraftQuoteSnapshot.QuoteLineSnapshot missingThicknessLine() {
         CatalogCalculationConfig config = new CatalogCalculationConfig(
                 Set.of(CalculationOperation.VOLUME), Map.of(),
@@ -123,5 +184,18 @@ class DraftQuoteLineEditorTest {
                 null, null, null, null, false, null,
                 "Mennyiség × rétegvastagság", null, true, null,
                 List.of("Rétegvastagság ellenőrzése szükséges"));
+    }
+
+    private DraftQuoteSnapshot.QuoteLineSnapshot withPlan(
+            DraftQuoteSnapshot.QuoteLineSnapshot line, CalculationPlan plan) {
+        return new DraftQuoteSnapshot.QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), line.requirements(), plan, line.calculationResult(),
+                line.requiredQuantity(), line.procurementQuantity(), line.customerChargeQuantity(),
+                line.userOverrideQuantity(), line.assumptionsApproved(), line.approvedFingerprint(),
+                line.explanation(), line.netLineTotal(), line.chargeable(), line.procurementPackageCount(),
+                line.assumptions(), line.procurementOutputReference(),
+                line.procurementPackageCountReference(), line.manualNetUnitPrice(),
+                line.manualPriceReason(), line.userOverrideLine());
     }
 }

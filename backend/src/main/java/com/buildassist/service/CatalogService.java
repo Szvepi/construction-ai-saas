@@ -49,7 +49,7 @@ public class CatalogService {
                 request.netProcurementUnitCost(), request.estimatedOwnLaborUnitCost(), request.calculationConfig());
         Optional<User> user = userRepository.findById(userId);
         if (user.isEmpty()) {
-            throw new IllegalArgumentException("User not found");
+            throw new IllegalArgumentException("A felhasználó nem található.");
         }
 
         CatalogItem item = new CatalogItem(
@@ -70,10 +70,10 @@ public class CatalogService {
         validate(request.name(), request.netSellingUnitPrice(), request.unit(), request.itemType(),
                 request.netProcurementUnitCost(), request.estimatedOwnLaborUnitCost(), request.calculationConfig());
         CatalogItem item = catalogItemRepository.findById(itemId)
-                .orElseThrow(() -> new IllegalArgumentException("Catalog item not found"));
+                .orElseThrow(() -> new IllegalArgumentException("A katalógustétel nem található."));
 
         if (!item.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Not authorized to update this item");
+            throw new IllegalArgumentException("Nincs jogosultságod a katalógustétel módosításához.");
         }
 
         item.setName(request.name());
@@ -89,10 +89,10 @@ public class CatalogService {
     @Transactional
     public void deleteItem(Long userId, Long itemId) {
         CatalogItem item = catalogItemRepository.findById(itemId)
-                .orElseThrow(() -> new IllegalArgumentException("Catalog item not found"));
+                .orElseThrow(() -> new IllegalArgumentException("A katalógustétel nem található."));
 
         if (!item.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Not authorized to delete this item");
+            throw new IllegalArgumentException("Nincs jogosultságod a katalógustétel törléséhez.");
         }
 
         catalogItemRepository.delete(item);

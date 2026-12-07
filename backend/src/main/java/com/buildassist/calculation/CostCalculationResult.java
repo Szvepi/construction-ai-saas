@@ -18,10 +18,10 @@ public record CostCalculationResult(
         missingCostIds = List.copyOf(missingCostIds);
         issues = List.copyOf(issues);
         if (pricingStatus != PricingStatus.VALID && netQuotePrice != null) {
-            throw new IllegalArgumentException("An invalid or incomplete quote cannot have a final price.");
+            throw new IllegalArgumentException("Érvénytelen vagy hiányos ajánlatnak nem lehet végleges ára.");
         }
         if (costCoverage == CostCoverage.UNAVAILABLE && estimatedMargin != null) {
-            throw new IllegalArgumentException("A margin cannot be calculated without cost data.");
+            throw new IllegalArgumentException("Költségadatok nélkül nem számítható árrés.");
         }
     }
 }

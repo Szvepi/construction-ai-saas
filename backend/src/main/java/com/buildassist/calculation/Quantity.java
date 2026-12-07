@@ -14,14 +14,14 @@ public record Quantity(BigDecimal value, QuantityUnit unit) {
         Objects.requireNonNull(unit, "unit");
         if (value.precision() > MAX_PRECISION || Math.max(0, value.scale()) > MAX_SCALE
                 || value.abs().compareTo(MAX_ABSOLUTE_VALUE) > 0) {
-            throw new IllegalArgumentException("Quantity exceeds the supported numeric range.");
+            throw new IllegalArgumentException("A mennyiség kívül esik a támogatott számérték-tartományon.");
         }
     }
 
     public Quantity convertTo(QuantityUnit target) {
         Objects.requireNonNull(target, "target");
         if (!unit.dimension().equals(target.dimension()) || unit.semantic() != target.semantic()) {
-            throw new IllegalArgumentException("Incompatible quantity units.");
+            throw new IllegalArgumentException("A mennyiségek mértékegységei nem kompatibilisek.");
         }
         BigDecimal baseValue = value.multiply(unit.toBaseFactor());
         BigDecimal converted = baseValue.divide(target.toBaseFactor(), QuantityUnitScale.SCALE, RoundingMode.HALF_UP);

@@ -76,7 +76,7 @@ public class GmailInboxSyncService {
     @Transactional
     public void refreshEmailBody(Long userId, Long emailId) {
         Email email = emailRepository.findByIdAndGmailConnectionUserId(emailId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Email not found: " + emailId));
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található."));
         if (email.getCategory() == EmailCategory.SPAM
                 || (email.getBodyText() != null && !email.getBodyText().isBlank())) {
             return;

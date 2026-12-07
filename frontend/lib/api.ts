@@ -12,13 +12,36 @@ export class ApiError extends Error {
 
 type RequestOptions = Omit<RequestInit, "body"> & { body?: unknown };
 
+function fallbackErrorMessage(status: number): string {
+  if (status === 401) return "A munkamenet lejárt. Jelentkezz be újra.";
+  if (status === 403) return "Nincs jogosultságod ehhez a művelethez.";
+  if (status === 404) return "A kért elem nem található.";
+  if (status === 429) return "Túl sok kérés érkezett. Próbáld újra később.";
+  if (status >= 500) return "Szerverhiba történt. Próbáld újra később.";
+  return "A kérés feldolgozása nem sikerült. Ellenőrizd a megadott adatokat.";
+}
+
+async function fetchWithLocalizedNetworkError(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new ApiError(0, "Nem sikerült kapcsolódni a szerverhez. Ellenőrizd az internetkapcsolatot.");
+    }
+    throw error;
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
   const { body, headers, ...rest } = options;
   const token = getToken();
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetchWithLocalizedNetworkError(`${API_BASE_URL}${path}`, {
     ...rest,
     headers: {
       "Content-Type": "application/json",
@@ -29,8 +52,8 @@ export async function apiFetch<T>(
   });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new ApiError(res.status, err.error ?? "Request failed");
+    const err = await res.json().catch(() => null);
+    throw new ApiError(res.status, err?.error ?? fallbackErrorMessage(res.status));
   }
 
   if (res.status === 204) return undefined as T;
@@ -42,7 +65,7 @@ export async function apiFetchBlob(
   options: Omit<RequestInit, "body"> = {},
 ): Promise<Blob> {
   const token = getToken();
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetchWithLocalizedNetworkError(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -51,8 +74,8 @@ export async function apiFetchBlob(
   });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new ApiError(res.status, err.error ?? "Request failed");
+    const err = await res.json().catch(() => null);
+    throw new ApiError(res.status, err?.error ?? fallbackErrorMessage(res.status));
   }
 
   return res.blob();

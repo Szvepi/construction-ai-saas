@@ -36,20 +36,21 @@ public final class DeterministicQuantityCalculator {
         for (CalculationInput input : plan.inputs()) {
             if (input.value() == null) {
                 needsInput = true;
-                issues.add(new CalculationIssue("NEEDS_INPUT", "A required input value is missing.", input.id()));
+                issues.add(new CalculationIssue("NEEDS_INPUT", "A szükséges bemeneti érték hiányzik.", input.id()));
                 continue;
             }
             if (input.source() == InputSource.AI_ASSUMPTION && !input.approved()) {
                 needsReview = true;
                 issues.add(new CalculationIssue(
                         "ASSUMPTION_NOT_APPROVED",
-                        "An AI assumption must be approved before it can be used as a final quantity.",
+                        "A végleges mennyiséghez jóvá kell hagynod az AI-becslést.",
                         input.id()));
             }
             try {
                 values.put(input.id(), new Quantity(input.value(), QuantityUnit.fromCode(input.unit())));
             } catch (IllegalArgumentException exception) {
-                return invalid(List.of(new CalculationIssue("INVALID_INPUT", exception.getMessage(), input.id())));
+                return invalid(List.of(new CalculationIssue(
+                        "INVALID_INPUT", "A bemeneti érték vagy mértékegység érvénytelen.", input.id())));
             }
         }
 
@@ -68,7 +69,7 @@ public final class DeterministicQuantityCalculator {
                 needsInput = true;
                 issues.add(new CalculationIssue(
                         "NEEDS_INPUT",
-                        "A calculation step depends on an input whose value is missing.",
+                        "A számítási lépés olyan bemenettől függ, amelynek az értéke hiányzik.",
                         step.id()));
                 continue;
             }
@@ -83,7 +84,7 @@ public final class DeterministicQuantityCalculator {
             } catch (ArithmeticException | IllegalArgumentException exception) {
                 return invalid(List.of(new CalculationIssue(
                         "INVALID_CALCULATION",
-                        safeMessage(exception),
+                        "A számítás nem végezhető el a megadott adatokkal.",
                         step.id())));
             }
         }
@@ -94,7 +95,7 @@ public final class DeterministicQuantityCalculator {
         if (result == null) {
             return invalid(List.of(new CalculationIssue(
                     "INVALID_OUTPUT",
-                    "The output quantity could not be calculated.",
+                    "A számított mennyiséget nem sikerült meghatározni.",
                     plan.outputReference())));
         }
         return new CalculationResult(
@@ -125,18 +126,18 @@ public final class DeterministicQuantityCalculator {
         requireArity(step, perimeter ? 2 : 2, CalculationPlanValidator.MAX_OPERANDS);
         QuantityUnit firstUnit = values.get(0).unit();
         if (perimeter && firstUnit.dimension().length() != 1) {
-            throw new IllegalArgumentException("PERIMETER accepts only length quantities.");
+            throw new IllegalArgumentException("A kerületszámításhoz csak hosszúság-mértékegységű érték használható.");
         }
         BigDecimal sum = BigDecimal.ZERO;
         for (Quantity value : values) {
             requireSameKind(firstUnit, value.unit());
             if (perimeter && value.unit().dimension().length() != 1) {
-                throw new IllegalArgumentException("PERIMETER accepts only length quantities.");
+                throw new IllegalArgumentException("A kerületszámításhoz csak hosszúság-mértékegységű érték használható.");
             }
             sum = sum.add(value.value().multiply(value.unit().toBaseFactor()));
         }
         if (sum.signum() < 0) {
-            throw new IllegalArgumentException("A calculated quantity cannot be negative.");
+            throw new IllegalArgumentException("A számított mennyiség nem lehet negatív.");
         }
         return Quantity.canonical(sum, firstUnit.dimension(), firstUnit.semantic());
     }
@@ -149,7 +150,7 @@ public final class DeterministicQuantityCalculator {
         BigDecimal difference = left.value().multiply(left.unit().toBaseFactor())
                 .subtract(right.value().multiply(right.unit().toBaseFactor()));
         if (difference.signum() < 0) {
-            throw new IllegalArgumentException("A calculated quantity cannot be negative.");
+            throw new IllegalArgumentException("A számított mennyiség nem lehet negatív.");
         }
         return Quantity.canonical(difference, left.unit().dimension(), left.unit().semantic());
     }
@@ -175,7 +176,7 @@ public final class DeterministicQuantityCalculator {
         Quantity denominator = values.get(1);
         BigDecimal denominatorBase = denominator.value().multiply(denominator.unit().toBaseFactor());
         if (denominatorBase.signum() == 0) {
-            throw new ArithmeticException("Division by zero is not allowed.");
+            throw new ArithmeticException("Nullával osztás nem megengedett.");
         }
         UnitDimension numeratorDimension = numerator.unit().semantic() == QuantityUnit.Semantic.COUNT
                 ? new UnitDimension(0, 0, 0, 0) : numerator.unit().dimension();
@@ -184,7 +185,7 @@ public final class DeterministicQuantityCalculator {
         BigDecimal result = numerator.value().multiply(numerator.unit().toBaseFactor())
                 .divide(denominatorBase, DIVISION_SCALE, RoundingMode.HALF_UP);
         if (result.signum() < 0) {
-            throw new IllegalArgumentException("A calculated quantity cannot be negative.");
+            throw new IllegalArgumentException("A számított mennyiség nem lehet negatív.");
         }
         UnitDimension dimension = numeratorDimension.divide(denominatorDimension);
         QuantityUnit.Semantic semantic = dimension.equals(new UnitDimension(0, 0, 0, 0))
@@ -215,7 +216,7 @@ public final class DeterministicQuantityCalculator {
                     .map(value -> value.value().multiply(value.unit().toBaseFactor()))
                     .reduce(BigDecimal.ONE, BigDecimal::multiply);
         } else {
-            throw new IllegalArgumentException("VOLUME requires area and length, or three lengths.");
+            throw new IllegalArgumentException("A térfogat kiszámításához terület és hosszúság, vagy három hosszúság szükséges.");
         }
         ensureSupported(volume);
         return Quantity.canonical(volume, new UnitDimension(3, 0, 0, 0), QuantityUnit.Semantic.PHYSICAL);
@@ -226,7 +227,7 @@ public final class DeterministicQuantityCalculator {
         Quantity base = values.get(0);
         Quantity percent = values.get(1);
         if (percent.unit().semantic() != QuantityUnit.Semantic.PERCENT) {
-            throw new IllegalArgumentException("PERCENT_ADJUSTMENT requires a percentage as its second operand.");
+            throw new IllegalArgumentException("A százalékos módosítás második operandusának százalékos értéknek kell lennie.");
         }
         BigDecimal adjusted = base.value().multiply(
                 BigDecimal.ONE.add(percent.value().multiply(percent.unit().toBaseFactor())));
@@ -242,7 +243,7 @@ public final class DeterministicQuantityCalculator {
         }
         if (value.unit().semantic() != QuantityUnit.Semantic.SCALAR
                 || value.value().stripTrailingZeros().scale() > 0) {
-            throw new IllegalArgumentException("COUNT requires a non-negative integer scalar or count.");
+            throw new IllegalArgumentException("A darabszám nemnegatív egész szám legyen.");
         }
         return new Quantity(value.value(), QuantityUnit.EACH);
     }
@@ -260,7 +261,7 @@ public final class DeterministicQuantityCalculator {
         Quantity multiple = values.get(1);
         requireSameKind(value.unit(), multiple.unit());
         if (multiple.value().signum() <= 0) {
-            throw new IllegalArgumentException("The rounding multiple must be greater than zero.");
+            throw new IllegalArgumentException("A kerekítési egységnek nullánál nagyobbnak kell lennie.");
         }
         BigDecimal quotient = value.value().multiply(value.unit().toBaseFactor())
                 .divide(multiple.value().multiply(multiple.unit().toBaseFactor()), 0, RoundingMode.CEILING);
@@ -273,13 +274,13 @@ public final class DeterministicQuantityCalculator {
         if (values.stream().anyMatch(value ->
                 value.unit().semantic() != QuantityUnit.Semantic.PHYSICAL
                         || !value.unit().dimension().equals(new UnitDimension(1, 0, 0, 0)))) {
-            throw new IllegalArgumentException("The operation requires length quantities.");
+            throw new IllegalArgumentException("Ehhez a művelethez hosszúság-mértékegységű értékek szükségesek.");
         }
     }
 
     private void requireSameKind(QuantityUnit first, QuantityUnit second) {
         if (!first.dimension().equals(second.dimension()) || first.semantic() != second.semantic()) {
-            throw new IllegalArgumentException("The operation requires compatible quantity units.");
+            throw new IllegalArgumentException("A művelethez egymással összeegyeztethető mértékegységek szükségesek.");
         }
     }
 
@@ -287,7 +288,7 @@ public final class DeterministicQuantityCalculator {
         int actual = step.operands().size();
         if (actual < minimum || actual > maximum) {
             throw new IllegalArgumentException(
-                    step.operation() + " requires between " + minimum + " and " + maximum + " operands.");
+                    "A művelethez " + minimum + " és " + maximum + " közötti operandusszám szükséges.");
         }
     }
 
@@ -295,7 +296,7 @@ public final class DeterministicQuantityCalculator {
         if (value.precision() > Quantity.MAX_PRECISION
                 || Math.max(0, value.scale()) > Quantity.MAX_SCALE
                 || value.abs().compareTo(Quantity.MAX_ABSOLUTE_VALUE) > 0) {
-            throw new IllegalArgumentException("A calculated quantity exceeds the supported numeric range.");
+            throw new IllegalArgumentException("A számított mennyiség kívül esik a támogatott tartományon.");
         }
     }
 
@@ -303,7 +304,4 @@ public final class DeterministicQuantityCalculator {
         return new CalculationResult(CalculationStatus.INVALID, null, issues, List.of());
     }
 
-    private String safeMessage(RuntimeException exception) {
-        return exception.getMessage() == null ? "The calculation is invalid." : exception.getMessage();
-    }
 }

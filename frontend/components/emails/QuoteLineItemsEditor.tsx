@@ -128,9 +128,12 @@ export function QuoteLineItemsEditor({
                         const work = quoteSnapshot?.workItems.find((candidate) =>
                             candidate.workId === line?.workId);
                         const status = line?.calculationResult.status;
+                        const hasInferredParameters = item.calculationParameters?.some((parameter) =>
+                            parameter.source === "AI_INFERENCE") ?? false;
                         const needsApproval = item.calculationParameters?.some((parameter) =>
                             parameter.source === "AI_ASSUMPTION" && !parameter.rejected)
                             || Boolean(line?.assumptions.length);
+                        const inferenceOnly = hasInferredParameters && !needsApproval;
                         const expandedLine = expanded[item.lineItemId ?? String(index)] ?? false;
                         const editingThisLine = editingManual?.id === item.lineItemId ? editingManual : null;
                         const originalQuantity = line?.requiredQuantity;
@@ -193,10 +196,15 @@ export function QuoteLineItemsEditor({
                                             aria-label={`Ajánlati mennyiség ${item.name} ${item.lineItemId}`}
                                             type="number" min="0.01" step="0.01"
                                             value={item.quantity ?? ""}
-                                            disabled={busy || item.quantity == null}
+                                            disabled={busy}
                                             onChange={(event) => onUpdateQuantity(index, event.target.value)}
                                             className={`${inputClassName} mt-1`}
                                         />
+                                        {item.quantity == null && (
+                                            <span className="mt-1 block text-amber-800">
+                                                A számított mennyiség nem érhető el; itt kézzel is megadhatod.
+                                            </span>
+                                        )}
                                         {line?.userOverrideQuantity && (
                                             <button type="button" className="mt-1 text-xs text-brand-700 underline"
                                                     disabled={busy}
@@ -335,11 +343,22 @@ export function QuoteLineItemsEditor({
                                 )}
 
                                 {(item.calculationParameters?.some((parameter) =>
-                                    parameter.source === "AI_ASSUMPTION" || parameter.value == null)
+                                    parameter.source === "AI_ASSUMPTION"
+                                    || parameter.source === "AI_INFERENCE"
+                                    || parameter.value == null)
                                     || Boolean(line?.assumptions.length)) && (
-                                    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
-                                        <p className="text-sm font-semibold text-amber-950">Kalkulációs adatok
-                                            ellenőrzése</p>
+                                    <div className={`mt-4 rounded-lg border p-3 ${
+                                        inferenceOnly
+                                            ? "border-blue-200 bg-blue-50/70"
+                                            : "border-amber-200 bg-amber-50/70"
+                                    }`}>
+                                        <p className={`text-sm font-semibold ${
+                                            inferenceOnly ? "text-blue-950" : "text-amber-950"
+                                        }`}>
+                                            {inferenceOnly
+                                                ? "AI-következtetés – szerkeszthető kiinduló adat"
+                                                : "Kalkulációs adatok ellenőrzése"}
+                                        </p>
                                         {line?.assumptions.length ? (
                                             <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">
                                                 {line.assumptions.map((assumption, assumptionIndex) => (
@@ -352,7 +371,9 @@ export function QuoteLineItemsEditor({
                                         <div className="mt-2 grid gap-3 sm:grid-cols-2">
                                             {item.calculationParameters?.map((parameter, parameterIndex) => (
                                                 <label key={parameter.id}
-                                                       className="text-xs font-medium text-amber-950">
+                                                       className={`text-xs font-medium ${
+                                                           inferenceOnly ? "text-blue-950" : "text-amber-950"
+                                                       }`}>
                                                     {parameterLabel(parameter.id)} ({parameter.unit})
                                                     <input
                                                         aria-label={`${parameterLabel(parameter.id)} ${item.name}`}
@@ -366,9 +387,11 @@ export function QuoteLineItemsEditor({
                                                     <span className="mt-1 block font-normal">
                                                         {parameter.source === "AI_ASSUMPTION"
                                                             ? "AI által feltételezett érték"
-                                                            : parameter.source === "CATALOG_DEFAULT"
-                                                                ? "Katalógus alapbeállítás"
-                                                                : "Ügyféltől vagy kézi módosításból"}
+                                                            : parameter.source === "AI_INFERENCE"
+                                                                ? "A megadott szobaterületből következtetve; külön jóváhagyás nem szükséges"
+                                                                : parameter.source === "CATALOG_DEFAULT"
+                                                                    ? "Katalógus alapbeállítás"
+                                                                    : "Ügyféltől vagy kézi módosításból"}
                                                     </span>
                                                 </label>
                                             ))}

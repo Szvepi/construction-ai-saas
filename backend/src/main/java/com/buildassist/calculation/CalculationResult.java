@@ -12,7 +12,7 @@ public record CalculationResult(
         issues = List.copyOf(issues);
         trace = List.copyOf(trace);
         if (status != CalculationStatus.VALID && status != CalculationStatus.ESTIMATE && quantity != null) {
-            throw new IllegalArgumentException("Only a valid calculation or estimate may expose a quantity.");
+            throw new IllegalArgumentException("Mennyiséget csak érvényes számítás vagy becslés tartalmazhat.");
         }
     }
 }

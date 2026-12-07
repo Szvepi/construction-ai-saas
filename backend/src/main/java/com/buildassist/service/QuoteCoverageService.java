@@ -26,11 +26,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 @Service
 public class QuoteCoverageService {
+
+    private static final Set<String> GENERIC_PARAMETER_TERMS = Set.of(
+            "terulet", "felulet", "mennyiseg", "meret", "ertek", "adat", "parameternel");
+    private static final Pattern WORD_BOUNDARY = Pattern.compile("[^\\p{L}\\p{N}]+");
 
     private final ObjectMapper objectMapper;
 
@@ -48,7 +53,7 @@ public class QuoteCoverageService {
         List<CoverageWorkItem> workItems = evaluate(snapshot, decisions);
         Set<String> acknowledged = new HashSet<>(
                 acknowledgedWarningIds == null ? List.of() : acknowledgedWarningIds);
-        List<CoverageWarning> warningItems = warningItems(warnings, acknowledged);
+        List<CoverageWarning> warningItems = warningItems(warnings, acknowledged, snapshot);
         List<String> unresolved = new ArrayList<>();
         for (CoverageWorkItem work : workItems) {
             if (work.status() == CoverageStatus.MISSING) {
@@ -96,12 +101,12 @@ public class QuoteCoverageService {
             String lineItemId,
             DraftQuoteSnapshot snapshot) {
         if (workId == null || workId.isBlank() || status == null || snapshot == null) {
-            throw new IllegalArgumentException("A work identifier, decision and quote snapshot are required.");
+            throw new IllegalArgumentException("A munka azonosítója, a döntés és az aktuális ajánlati adatok szükségesek.");
         }
         DraftQuoteSnapshot.QuoteWorkSnapshot work = snapshot.workItems().stream()
                 .filter(item -> workId.equals(item.workId()))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("The selected work item does not exist."));
+                .orElseThrow(() -> new IllegalArgumentException("A kiválasztott munka nem található."));
 
         String fingerprint = null;
         if (status == CoverageStatus.INCLUDED) {
@@ -117,7 +122,7 @@ public class QuoteCoverageService {
         } else if (status != CoverageStatus.EXCLUDED
                 && status != CoverageStatus.NEEDS_REVIEW
                 && status != CoverageStatus.MISSING) {
-            throw new IllegalArgumentException("The work coverage status is invalid.");
+            throw new IllegalArgumentException("A munka lefedettségi állapota érvénytelen.");
         }
 
         List<CoverageDecision> updated = new ArrayList<>(existing == null ? List.of() : existing);
@@ -172,14 +177,21 @@ public class QuoteCoverageService {
     }
 
     public List<CoverageWarning> warningItems(List<String> warnings, Set<String> acknowledgedIds) {
+        return warningItems(warnings, acknowledgedIds, null);
+    }
+
+    public List<CoverageWarning> warningItems(
+            List<String> warnings, Set<String> acknowledgedIds, DraftQuoteSnapshot snapshot) {
         if (warnings == null) {
             return List.of();
         }
+        List<Set<String>> handledParameterTerms = handledParameterTerms(snapshot);
         Set<String> seen = new HashSet<>();
         Set<String> acknowledged = acknowledgedIds == null ? Set.of() : acknowledgedIds;
         List<CoverageWarning> results = new ArrayList<>();
         for (String warning : warnings) {
-            if (warning == null || warning.isBlank()) {
+            if (warning == null || warning.isBlank() || isInternalClarificationDiagnostic(warning)
+                    || isHandledByClarification(warning, handledParameterTerms)) {
                 continue;
             }
             String id = warningId(warning);
@@ -188,6 +200,62 @@ public class QuoteCoverageService {
             }
         }
         return List.copyOf(results);
+    }
+
+    private List<Set<String>> handledParameterTerms(DraftQuoteSnapshot snapshot) {
+        if (snapshot == null) {
+            return List.of();
+        }
+        List<Set<String>> terms = new ArrayList<>();
+        snapshot.workItems().stream()
+                .flatMap(work -> work.clarificationQuestions().stream())
+                .forEach(question -> {
+                    Set<String> questionTerms = new HashSet<>(meaningfulTerms(question.question()));
+                    questionTerms.addAll(meaningfulTerms(
+                            CalculationParameterLabels.displayLabel(question.parameterId())));
+                    if (!questionTerms.isEmpty()) {
+                        terms.add(Set.copyOf(questionTerms));
+                    }
+                });
+        snapshot.lineItems().stream()
+                .filter(line -> line.calculationPlan() != null)
+                .flatMap(line -> line.calculationPlan().inputs().stream())
+                .filter(input -> input.source() == InputSource.AI_INFERENCE && input.approved())
+                .forEach(input -> {
+                    Set<String> inferredTerms = meaningfulTerms(
+                            CalculationParameterLabels.displayLabel(input.id()));
+                    if (!inferredTerms.isEmpty()) {
+                        terms.add(Set.copyOf(inferredTerms));
+                    }
+                });
+        return List.copyOf(terms);
+    }
+
+    private boolean isHandledByClarification(String warning, List<Set<String>> handledTerms) {
+        Set<String> warningTerms = meaningfulTerms(warning);
+        return handledTerms.stream().anyMatch(parameterTerms ->
+                warningTerms.stream().anyMatch(warningTerm ->
+                        parameterTerms.stream().anyMatch(parameterTerm ->
+                                warningTerm.startsWith(parameterTerm)
+                                        || parameterTerm.startsWith(warningTerm))));
+    }
+
+    private Set<String> meaningfulTerms(String text) {
+        if (text == null || text.isBlank()) {
+            return Set.of();
+        }
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        return WORD_BOUNDARY.splitAsStream(normalized)
+                .filter(term -> term.length() >= 5 && !GENERIC_PARAMETER_TERMS.contains(term))
+                .collect(Collectors.toSet());
+    }
+
+    private boolean isInternalClarificationDiagnostic(String warning) {
+        String normalized = normalize(warning);
+        return normalized.contains(normalize("Egy AI-pontosító kérdés"))
+                || normalized.contains(normalize("AI clarification proposal"));
     }
 
     public String warningId(String warning) {

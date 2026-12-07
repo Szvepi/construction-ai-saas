@@ -13,7 +13,7 @@ public record LaborRequirement(
         WorkItem.requireId(workItemId);
         Objects.requireNonNull(customerChargeQuantity, "customerChargeQuantity");
         if (customerChargeQuantity.value().signum() < 0) {
-            throw new IllegalArgumentException("Labor quantity cannot be negative.");
+            throw new IllegalArgumentException("A munkadíj mennyisége nem lehet negatív.");
         }
     }
 }

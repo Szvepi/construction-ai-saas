@@ -100,7 +100,7 @@ public class AiDraftService {
         List<CatalogItem> catalogItems = quoteSetupValidationService.catalogItemsForAnalysis(userId);
         Email email = emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
-                .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található, vagy nincs hozzáférésed."));
         EmailDraft previousDraft = emailDraftRepository
                 .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
         boolean previousDraftHasSnapshot = previousDraft != null
@@ -275,7 +275,7 @@ public class AiDraftService {
             Long emailId, Long userId, String additionalNotes) {
         Email email = emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
-                .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található, vagy nincs hozzáférésed."));
         EmailDraft existingDraft = emailDraftRepository
                 .findTopByEmailIdOrderByCreatedAtDesc(emailId).orElse(null);
         if (existingDraft != null
@@ -378,7 +378,7 @@ public class AiDraftService {
     public DraftDtos.GenerateDraftResponse saveDraft(
             Long draftId, DraftDtos.SaveDraftRequest request, Long userId) {
         if (request == null) {
-            throw new IllegalArgumentException("Save request is required.");
+            throw new IllegalArgumentException("A mentési adatok hiányoznak.");
         }
         EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
         requireExpectedVersion(draft, request.expectedVersion());
@@ -466,7 +466,8 @@ public class AiDraftService {
                 boolean canApproveOnlyThisEstimate = targetLines.stream().allMatch(line ->
                         line.assumptions().isEmpty()
                                 && line.calculationPlan().inputs().stream().filter(input ->
-                                input.source() == InputSource.AI_ASSUMPTION && !input.approved())
+                                input.source() == InputSource.AI_ASSUMPTION
+                                        && (input.value() == null || !input.approved()))
                                 .count() == 1);
                 if (answer.value() != null || unresolvedEstimates.isEmpty()
                         || unresolvedEstimates.stream().anyMatch(input ->
@@ -1264,7 +1265,7 @@ public class AiDraftService {
     public DraftDtos.GenerateDraftResponse previewDraft(
             Long draftId, DraftDtos.FinalizeDraftRequest request, Long userId) {
         if (request == null) {
-            throw new IllegalArgumentException("Preview request is required.");
+            throw new IllegalArgumentException("Az előnézet adatai hiányoznak.");
         }
         EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
         requireExpectedVersion(draft, request.expectedVersion());
@@ -1518,19 +1519,26 @@ public class AiDraftService {
                     || !parametersChanged);
             if (parametersChanged && !quantityChanged) {
                 storedOverride = null;
-            } else if (quantityChanged && editedLine.customerChargeQuantity() != null) {
-                Quantity override;
-                try {
-                    override = new Quantity(submittedItem.quantity(),
-                            QuantityUnit.fromCode(editedLine.catalogItem().unit()));
-                } catch (IllegalArgumentException exception) {
-                    throw new IllegalArgumentException("A kézi mennyiség egysége vagy értéke érvénytelen.", exception);
+            } else if (quantityChanged) {
+                if (editedLine.customerChargeQuantity() == null) {
+                    editedLine = lineEditor.applyManualQuantityOverride(editedLine, submittedItem.quantity());
+                    storedOverride = editedLine.userOverrideQuantity();
+                    changed = true;
+                } else {
+                    Quantity override;
+                    try {
+                        override = new Quantity(submittedItem.quantity(),
+                                QuantityUnit.fromCode(editedLine.catalogItem().unit()));
+                    } catch (IllegalArgumentException exception) {
+                        throw new IllegalArgumentException(
+                                "A kézi mennyiség egysége vagy értéke érvénytelen.", exception);
+                    }
+                    Quantity currentQuantity = editedLine.userOverrideQuantity() == null
+                            ? editedLine.customerChargeQuantity() : editedLine.userOverrideQuantity();
+                    storedOverride = currentQuantity.convertTo(override.unit()).value()
+                            .compareTo(override.value()) == 0 ? null
+                            : override.convertTo(editedLine.customerChargeQuantity().unit());
                 }
-                Quantity currentQuantity = editedLine.userOverrideQuantity() == null
-                        ? editedLine.customerChargeQuantity() : editedLine.userOverrideQuantity();
-                storedOverride = currentQuantity.convertTo(override.unit()).value()
-                        .compareTo(override.value()) == 0 ? null
-                        : override.convertTo(editedLine.customerChargeQuantity().unit());
             }
             BigDecimal requestedPriceOverride = submittedItem.priceOverridden()
                     ? submittedItem.unitPrice() : null;
@@ -1560,30 +1568,38 @@ public class AiDraftService {
         lines.forEach(line -> linesById.put(line.lineItemId(), line));
         return works.stream().map(work -> {
             List<DraftQuoteSnapshot.ClarificationSnapshot> questions =
-                    work.clarificationQuestions().stream().map(question -> {
-                        DraftQuoteSnapshot.ClarificationStatus status =
-                                statusOverrides.get(question.clarificationId());
-                        if (status == null) {
-                            QuoteLineSnapshot line = linesById.get(question.lineItemId());
-                            boolean resolved = line != null && line.calculationPlan() != null
-                                    && line.calculationPlan().inputs().stream()
-                                    .filter(input -> Objects.equals(input.id(), question.parameterId()))
-                                    .anyMatch(input -> input.value() != null && input.approved()
-                                            && (input.source() != InputSource.AI_ASSUMPTION
-                                            || line.assumptionsApproved()));
-                            if (resolved) {
-                                status = DraftQuoteSnapshot.ClarificationStatus.ANSWERED;
-                            } else if (question.status()
-                                    == DraftQuoteSnapshot.ClarificationStatus.ANSWERED) {
-                                status = DraftQuoteSnapshot.ClarificationStatus.OPEN;
-                            }
-                        }
-                        return status == null || status == question.status()
-                                ? question
-                                : new DraftQuoteSnapshot.ClarificationSnapshot(
-                                        question.clarificationId(), question.lineItemId(),
-                                        question.parameterId(), question.unit(), question.question(), status);
-                    }).toList();
+                    work.clarificationQuestions().stream()
+                            .filter(question -> {
+                                QuoteLineSnapshot line = linesById.get(question.lineItemId());
+                                return line != null && line.calculationPlan() != null
+                                        && line.calculationPlan().inputs().stream().anyMatch(input ->
+                                        Objects.equals(input.id(), question.parameterId())
+                                                && Objects.equals(input.unit(), question.unit()));
+                            })
+                            .map(question -> {
+                                DraftQuoteSnapshot.ClarificationStatus status =
+                                        statusOverrides.get(question.clarificationId());
+                                if (status == null) {
+                                    QuoteLineSnapshot line = linesById.get(question.lineItemId());
+                                    boolean resolved = line != null && line.calculationPlan() != null
+                                            && line.calculationPlan().inputs().stream()
+                                            .filter(input -> Objects.equals(input.id(), question.parameterId()))
+                                            .anyMatch(input -> input.value() != null && input.approved()
+                                                    && (input.source() != InputSource.AI_ASSUMPTION
+                                                    || line.assumptionsApproved()));
+                                    if (resolved) {
+                                        status = DraftQuoteSnapshot.ClarificationStatus.ANSWERED;
+                                    } else if (question.status()
+                                            == DraftQuoteSnapshot.ClarificationStatus.ANSWERED) {
+                                        status = DraftQuoteSnapshot.ClarificationStatus.OPEN;
+                                    }
+                                }
+                                return status == null || status == question.status()
+                                        ? question
+                                        : new DraftQuoteSnapshot.ClarificationSnapshot(
+                                                question.clarificationId(), question.lineItemId(),
+                                                question.parameterId(), question.unit(), question.question(), status);
+                            }).toList();
             return questions.equals(work.clarificationQuestions())
                     ? work
                     : new QuoteWorkSnapshot(
@@ -1708,7 +1724,7 @@ public class AiDraftService {
         }
         Set<String> acknowledged = new HashSet<>(
                 quoteCoverageService.readStringList(draft.getAcknowledgedWarningsJson()));
-        return quoteCoverageService.warningItems(warnings, acknowledged);
+        return quoteCoverageService.warningItems(warnings, acknowledged, snapshot);
     }
 
     private List<DraftLineItem> lineItems(
@@ -1911,11 +1927,11 @@ public class AiDraftService {
         BigDecimal vatRate = profile == null ? null : profile.getVatRate();
         if ("REVERSE_CHARGE_UNSUPPORTED".equals(taxRegime)) {
             throw new IllegalArgumentException(
-                    "Reverse-charge quotes are not supported.");
+                    "A fordított adózású ajánlat jelenleg nem támogatott.");
         }
         if ("VAT_REGISTERED".equals(taxRegime)
                 && (vatRate == null || vatRate.signum() <= 0 || vatRate.compareTo(new BigDecimal("100")) > 0)) {
-            throw new IllegalArgumentException("A valid VAT rate is required before rendering a taxable quote.");
+            throw new IllegalArgumentException("Adóköteles ajánlat készítése előtt érvényes ÁFA-kulcsot kell megadni.");
         }
 
         List<Map<String, String>> lines = new ArrayList<>();
@@ -1984,14 +2000,14 @@ public class AiDraftService {
         EmailDraft draft = (forUpdate
                 ? emailDraftRepository.findByIdForUpdate(draftId)
                 : emailDraftRepository.findById(draftId))
-                .orElseThrow(() -> new IllegalArgumentException("Draft not found"));
+                .orElseThrow(() -> new IllegalArgumentException("Az ajánlattervezet nem található."));
         Email email = draft.getEmail();
         User user = email == null ? null : email.getUser();
         if (user == null && email != null && email.getGmailConnection() != null) {
             user = email.getGmailConnection().getUser();
         }
         if (user == null || !Objects.equals(user.getId(), userId)) {
-            throw new IllegalArgumentException("Draft not found or access denied");
+            throw new IllegalArgumentException("Az ajánlattervezet nem található, vagy nincs hozzáférésed.");
         }
         return draft;
     }

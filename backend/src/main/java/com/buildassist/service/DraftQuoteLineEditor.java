@@ -1,11 +1,15 @@
 package com.buildassist.service;
 
 import com.buildassist.calculation.CalculationInput;
+import com.buildassist.calculation.CalculationOperation;
+import com.buildassist.calculation.CalculationPlanValidator;
 import com.buildassist.calculation.CalculationPlan;
 import com.buildassist.calculation.CalculationResult;
+import com.buildassist.calculation.CalculationStep;
 import com.buildassist.calculation.CalculationStatus;
 import com.buildassist.calculation.ChargeComponent;
 import com.buildassist.calculation.CatalogCalculationConfig;
+import com.buildassist.calculation.CatalogItemType;
 import com.buildassist.calculation.DeterministicQuantityCalculator;
 import com.buildassist.calculation.DraftQuoteSnapshot;
 import com.buildassist.calculation.DraftQuoteSnapshot.QuoteLineSnapshot;
@@ -29,6 +33,7 @@ public final class DraftQuoteLineEditor {
 
     private static final String REJECTED_ASSUMPTION_EVIDENCE = "USER_REJECTED_ASSUMPTION";
     private final DeterministicQuantityCalculator calculator = new DeterministicQuantityCalculator();
+    private final CalculationPlanValidator planValidator = new CalculationPlanValidator();
 
     public QuoteLineSnapshot apply(
             QuoteLineSnapshot line,
@@ -113,10 +118,15 @@ public final class DraftQuoteLineEditor {
                 .filter(reason -> !reason.startsWith("AI-javaslat,") || unresolvedAiAssumption)
                 .filter(reason -> missingUsedInput || !reason.startsWith("Hiányzó paraméter:"))
                 .toList();
-        CalculationPlan plan = new CalculationPlan(
+        CalculationPlan plan = planValidator.normalizeUnambiguousOutputReference(new CalculationPlan(
                 inputs, line.calculationPlan().steps(),
-                line.calculationPlan().outputReference(), reviewReasons);
+                line.calculationPlan().outputReference(), reviewReasons));
         CalculationResult result = calculator.calculate(plan);
+        boolean assumptionsApproved = effectiveApproval
+                && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
+                && !input.approved())
+                && (line.assumptions().isEmpty() || effectiveApproval);
+        String approvedFingerprint = assumptionsApproved ? fingerprint(plan) : null;
         if (!hasCalculatedQuantity(result.status())) {
             List<DraftQuoteSnapshot.RequirementSnapshot> incomplete = line.requirements().stream()
                     .map(requirement -> new DraftQuoteSnapshot.RequirementSnapshot(
@@ -124,7 +134,7 @@ public final class DraftQuoteLineEditor {
                             requirement.netUnitCost(), requirement.directCost()))
                     .toList();
             return copy(line, plan, result, null, null, null, null,
-                    incomplete, null, null, false, null);
+                    incomplete, null, approvedFingerprint, assumptionsApproved, null);
         }
 
         Quantity required = result.quantity().convertTo(QuantityUnit.fromCode(line.catalogItem().unit()));
@@ -176,13 +186,87 @@ public final class DraftQuoteLineEditor {
                 == com.buildassist.calculation.SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
                 : required;
 
-        boolean approved = effectiveApproval
-                && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
-                && !input.approved())
-                && (line.assumptions().isEmpty() || effectiveApproval);
-        String approvedFingerprint = approved ? fingerprint(plan) : null;
         return copy(line, plan, result, required, procurement, customerCharge, packageCount,
-                requirements, adjusted, approvedFingerprint, approved, null);
+                requirements, adjusted, approvedFingerprint, assumptionsApproved, null);
+    }
+
+    public QuoteLineSnapshot applyManualQuantityOverride(
+            QuoteLineSnapshot line, BigDecimal submittedQuantity) {
+        Objects.requireNonNull(line, "line");
+        if (line.catalogItem() == null || submittedQuantity == null || submittedQuantity.signum() <= 0) {
+            throw new IllegalArgumentException("Érvényes katalógustételhez pozitív kézi mennyiség szükséges.");
+        }
+
+        Quantity required = new Quantity(
+                submittedQuantity, QuantityUnit.fromCode(line.catalogItem().unit()));
+        String inputId = "manualQuantity";
+        CalculationPlan plan = new CalculationPlan(
+                List.of(new CalculationInput(
+                        inputId, required.value(), required.unit().code(),
+                        InputSource.USER_OVERRIDE, true, "Kézi ajánlati mennyiség")),
+                List.of(new CalculationStep(
+                        "manualDirect", CalculationOperation.DIRECT,
+                        List.of(inputId), required.unit().code(), null, null)),
+                "manualDirect",
+                List.of());
+        CalculationResult result = calculator.calculate(plan);
+
+        boolean hasMaterial = hasMaterial(line);
+        CatalogCalculationConfig config = line.catalogItem().calculationConfig();
+        BigDecimal allowancePercent = config == null ? null : config.materialAllowancePercent();
+        Quantity allowanceAdjusted = hasMaterial
+                && line.settlementMode()
+                == com.buildassist.calculation.SettlementMode.MATERIAL_AND_LABOR
+                && allowancePercent != null && allowancePercent.signum() > 0
+                ? new Quantity(required.value().multiply(
+                        BigDecimal.ONE.add(allowancePercent.movePointLeft(2))), required.unit())
+                : required;
+        Quantity procurement = hasMaterial
+                ? line.settlementMode()
+                == com.buildassist.calculation.SettlementMode.CUSTOMER_SUPPLIED_MATERIAL
+                ? new Quantity(BigDecimal.ZERO, required.unit()) : allowanceAdjusted
+                : null;
+        Quantity notChargeable = new Quantity(BigDecimal.ZERO, required.unit());
+        List<DraftQuoteSnapshot.RequirementSnapshot> requirements = line.requirements().stream()
+                .map(requirement -> {
+                    Quantity charged = line.chargeable()
+                            ? requirement.component() == ChargeComponent.MATERIAL
+                            ? allowanceAdjusted : required
+                            : notChargeable;
+                    return switch (requirement.component()) {
+                        case MATERIAL -> new DraftQuoteSnapshot.RequirementSnapshot(
+                                requirement.requirementId(), requirement.component(), required,
+                                allowanceAdjusted, procurement, charged,
+                                requirement.netUnitCost(), requirement.directCost());
+                        case LABOR -> new DraftQuoteSnapshot.RequirementSnapshot(
+                                requirement.requirementId(), requirement.component(), required,
+                                null, null, charged,
+                                requirement.netUnitCost(), requirement.directCost());
+                        case OTHER -> new DraftQuoteSnapshot.RequirementSnapshot(
+                                requirement.requirementId(), requirement.component(), required,
+                                null, null, charged,
+                                requirement.netUnitCost(), requirement.directCost());
+                    };
+                })
+                .toList();
+        boolean assumptionsApproved = line.assumptions().isEmpty();
+        String explanation = line.explanation() == null || line.explanation().isBlank()
+                ? "A mennyiséget kézzel adtad meg, mert az automatikus számítás nem tudta meghatározni."
+                : line.explanation() + " A mennyiséget kézzel adtad meg, mert az automatikus számítás "
+                + "nem tudta meghatározni.";
+        Quantity customerCharge = !line.chargeable()
+                ? notChargeable
+                : line.catalogItem().itemType() == CatalogItemType.MATERIAL
+                && line.settlementMode()
+                == com.buildassist.calculation.SettlementMode.MATERIAL_AND_LABOR
+                ? allowanceAdjusted : required;
+        return new QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), requirements, plan, result, required, procurement,
+                customerCharge, null, assumptionsApproved,
+                assumptionsApproved ? fingerprint(plan) : null,
+                explanation, null, line.chargeable(), null, line.assumptions(),
+                null, null, line.manualNetUnitPrice(), line.manualPriceReason(), line.userOverrideLine());
     }
 
     private CalculationResult calculateOutput(CalculationPlan plan, String reference) {

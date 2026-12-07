@@ -64,7 +64,7 @@ public class CompanyProfileService {
             throw new IllegalArgumentException("ÁFA-kulcs csak ÁFA-körös adózási módnál adható meg.");
         }
         User user = userRepository.findById(userId)
-            .orElseThrow(() -> new IllegalArgumentException("User not found"));
+            .orElseThrow(() -> new IllegalArgumentException("A felhasználó nem található."));
 
         CompanyProfile profile = companyProfileRepository.findByUserId(userId)
             .orElseGet(() -> {

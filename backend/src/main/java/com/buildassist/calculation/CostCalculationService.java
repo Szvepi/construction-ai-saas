@@ -45,7 +45,7 @@ public final class CostCalculationService {
             request.quoteLineItems().stream()
                     .filter(item -> item.netUnitPrice() == null)
                     .forEach(item -> issues.add(new PricingIssue(
-                            "UNIT_PRICE_REQUIRED", "A net selling unit price is required.", item.id())));
+                            "UNIT_PRICE_REQUIRED", "A nettó eladási egységár hiányzik.", item.id())));
         }
 
         List<String> missingCostIds = new ArrayList<>();
@@ -111,14 +111,14 @@ public final class CostCalculationService {
     private List<PricingIssue> validate(CostCalculationRequest request) {
         List<PricingIssue> issues = new ArrayList<>();
         if (request == null) {
-            return List.of(new PricingIssue("REQUEST_REQUIRED", "A cost calculation request is required.", null));
+            return List.of(new PricingIssue("REQUEST_REQUIRED", "A költségszámítási kérés hiányzik.", null));
         }
         if (request.workItems() == null || request.materialRequirements() == null
                 || request.laborRequirements() == null || request.otherCosts() == null
                 || request.quoteLineItems() == null) {
-            return List.of(new PricingIssue("COLLECTION_REQUIRED", "All cost calculation collections are required.", null));
+            return List.of(new PricingIssue("COLLECTION_REQUIRED", "A költségszámítás adatai hiányosak.", null));
         }
-        uniqueIds(request.workItems().stream().map(WorkItem::id).toList(), "work", issues);
+        uniqueIds(request.workItems().stream().map(WorkItem::id).toList(), "munka", issues);
         Set<String> workIds = new HashSet<>(request.workItems().stream().map(WorkItem::id).toList());
         List<String> requirementIds = new ArrayList<>();
         request.materialRequirements().forEach(item -> {
@@ -133,8 +133,8 @@ public final class CostCalculationService {
             requirementIds.add(item.id());
             requireWork(workIds, item.workItemId(), item.id(), issues);
         });
-        uniqueIds(requirementIds, "requirement", issues);
-        uniqueIds(request.quoteLineItems().stream().map(QuoteLineItem::id).toList(), "quote line", issues);
+        uniqueIds(requirementIds, "költségigény", issues);
+        uniqueIds(request.quoteLineItems().stream().map(QuoteLineItem::id).toList(), "ajánlati sor", issues);
         return List.copyOf(issues);
     }
 
@@ -148,19 +148,19 @@ public final class CostCalculationService {
             if (line.requirementIds() == null || line.requirementIds().isEmpty()) {
                 issues.add(new PricingIssue(
                         "REQUIREMENTS_REQUIRED",
-                        "A quote line must explicitly cover at least one requirement.",
+                        "Az ajánlati sornak legalább egy költségigényt le kell fednie.",
                         line.id()));
                 continue;
             }
             WorkItem work = works.get(line.workItemId());
             if (work == null) {
-                issues.add(new PricingIssue("UNKNOWN_WORK", "The quote line references an unknown work item.", line.id()));
+                issues.add(new PricingIssue("UNKNOWN_WORK", "Az ajánlati sor nem létező munkára hivatkozik.", line.id()));
                 continue;
             }
             if (line.settlementMode() != work.settlementMode()) {
                 issues.add(new PricingIssue(
                         "SETTLEMENT_MODE_MISMATCH",
-                        "The quote line settlement mode must match its work item.",
+                        "Az ajánlati sor elszámolási módjának egyeznie kell a munkáéval.",
                         line.id()));
             }
             EnumSet<ChargeComponent> components = EnumSet.noneOf(ChargeComponent.class);
@@ -169,20 +169,20 @@ public final class CostCalculationService {
                 if (requirement == null) {
                     issues.add(new PricingIssue(
                             "UNKNOWN_REQUIREMENT",
-                            "The quote line references an unknown requirement.",
+                            "Az ajánlati sor nem létező költségigényre hivatkozik.",
                             requirementId));
                     continue;
                 }
                 if (!Objects.equals(requirement.workItemId(), line.workItemId())) {
                     issues.add(new PricingIssue(
                             "CROSS_WORK_REQUIREMENT",
-                            "A quote line may only cover requirements belonging to its work item.",
+                            "Az ajánlati sor csak a saját munkájához tartozó költségigényeket fedheti le.",
                             requirementId));
                 }
                 if (!chargedRequirementIds.add(requirementId)) {
                     issues.add(new PricingIssue(
                             "DUPLICATE_CHARGE",
-                            "A requirement cannot be charged by more than one quote line.",
+                            "Egy költségigény csak egy ajánlati sorban számolható el.",
                             requirementId));
                 }
                 components.add(requirement.component());
@@ -191,7 +191,7 @@ public final class CostCalculationService {
                     && components.contains(ChargeComponent.MATERIAL)) {
                 issues.add(new PricingIssue(
                         "MATERIAL_CHARGE_NOT_ALLOWED",
-                        "This settlement mode does not allow charging the customer for material.",
+                        "Ez az elszámolási mód nem teszi lehetővé az anyag ügyfélre terhelését.",
                         line.id()));
             }
         }
@@ -216,14 +216,15 @@ public final class CostCalculationService {
         Set<String> seen = new HashSet<>();
         for (String id : ids) {
             if (id == null || id.isBlank() || !seen.add(id)) {
-                issues.add(new PricingIssue("DUPLICATE_OR_INVALID_ID", "Each " + kind + " identifier must be unique.", id));
+                issues.add(new PricingIssue(
+                        "DUPLICATE_OR_INVALID_ID", "A(z) " + kind + " azonosítóknak egyedinek kell lenniük.", id));
             }
         }
     }
 
     private void requireWork(Set<String> workIds, String workId, String reference, List<PricingIssue> issues) {
         if (!workIds.contains(workId)) {
-            issues.add(new PricingIssue("UNKNOWN_WORK", "A requirement references an unknown work item.", reference));
+            issues.add(new PricingIssue("UNKNOWN_WORK", "A költségigény nem létező munkára hivatkozik.", reference));
         }
     }
 

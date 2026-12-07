@@ -20,7 +20,6 @@ type Props = {
     clientName: string;
     additionalNotes: string;
     includeAdditionalNotes: boolean;
-    reviewWarnings: string[];
     coverageItems: CoverageWorkItem[];
     coverageWarnings: CoverageWarning[];
     savedCoverageDecisionId: string | null;
@@ -51,6 +50,7 @@ type Props = {
 };
 
 type ClarificationQuestion = DraftQuoteSnapshot["workItems"][number]["clarificationQuestions"][number];
+type ClarificationInputState = { value: string; touched: boolean };
 
 function capitalizeFirstLetter(value: string): string {
     return value.charAt(0).toLocaleUpperCase("hu-HU") + value.slice(1);
@@ -208,7 +208,6 @@ export function DraftAnalysisPanel({
                                        clientName,
                                        additionalNotes,
                                        includeAdditionalNotes,
-                                       reviewWarnings,
                                        coverageItems,
                                        coverageWarnings,
                                        savedCoverageDecisionId,
@@ -232,7 +231,8 @@ export function DraftAnalysisPanel({
                                        onAddCatalogLine,
                                        onResolveClarification,
                                    }: Props) {
-    const [clarificationValues, setClarificationValues] = useState<Record<string, string>>({});
+    const [clarificationValues, setClarificationValues] =
+        useState<Record<string, ClarificationInputState>>({});
     const notesId = `additional-notes-${emailId}`;
     const includeNotesId = `include-additional-notes-${emailId}`;
     const clientNameId = `client-name-${emailId}`;
@@ -374,7 +374,7 @@ export function DraftAnalysisPanel({
                 )}
                 </div>
 
-            {draftId && (!analysisFresh || coverageItems.length > 0 || coverageWarnings.length > 0 || reviewWarnings.length > 0) && (
+            {draftId && (!analysisFresh || coverageItems.length > 0 || coverageWarnings.length > 0) && (
                 <section id="quote-coverage"
                          className="mt-5 scroll-mt-24 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -407,13 +407,19 @@ export function DraftAnalysisPanel({
                                     }
                                 });
                                 const clarificationQuestions = Array.from(questionsByTarget.values());
+                                const clarificationsAnswered = clarificationQuestions.length > 0
+                                    && clarificationQuestions.every((question) => question.status === "ANSWERED");
                                 const statusLabel = work.status === "INCLUDED"
                                     ? work.userConfirmed ? "Jóváhagyva – szerepel az ajánlatban" : "Mira talált hozzá egy ajánlati tételt – ellenőrizd"
                                     : work.status === "MISSING"
                                         ? "Hiányzik"
                                         : work.status === "EXCLUDED"
                                             ? "Tudatosan kihagyva"
-                                            : "Ellenőrzést igényel";
+                                            : clarificationsAnswered
+                                                ? work.calculationStatus === "VALID" && work.recognitionStatus === "MAPPED"
+                                                    ? "Pontosítva – ajánlati döntés szükséges"
+                                                    : "Pontosítva – további ellenőrzés szükséges"
+                                                : "Ellenőrzést igényel";
                                 const canConfirmWork = work.linkedLineItemId !== null
                                     && work.recognitionStatus === "MAPPED"
                                     && work.calculationStatus === "VALID"
@@ -478,22 +484,34 @@ export function DraftAnalysisPanel({
                                                                     input.id === question.parameterId
                                                                     && input.unit === question.unit),
                                                             })).filter((candidate) => candidate.input !== undefined);
-                                                            const canAcceptEstimate = matchingInputs.length > 0
+                                                            const hasConsistentEstimate = matchingInputs.length > 0
+                                                                && matchingInputs.every(({input}) =>
+                                                                    input?.source === "AI_ASSUMPTION"
+                                                                    && input.value !== null
+                                                                    && !input.approved)
+                                                                && new Set(matchingInputs.map(({input}) =>
+                                                                    input?.value)).size === 1;
+                                                            const suggestedEstimate = hasConsistentEstimate
+                                                                ? matchingInputs[0]?.input?.value ?? null
+                                                                : null;
+                                                            const canAcceptEstimate = suggestedEstimate !== null
                                                                 && matchingInputs.every(({line: targetLine, input}) => {
                                                                     const pendingEstimates = targetLine.calculationPlan?.inputs
                                                                         .filter((candidate) =>
                                                                             candidate.source === "AI_ASSUMPTION"
-                                                                            && !candidate.approved) ?? [];
-                                                                    return input?.source === "AI_ASSUMPTION"
-                                                                        && input.value !== null
-                                                                        && !input.approved
-                                                                        && targetLine.assumptions.length === 0
+                                                                            && (candidate.value === null
+                                                                                || !candidate.approved)) ?? [];
+                                                                    return targetLine.assumptions.length === 0
                                                                         && pendingEstimates.length === 1;
-                                                                })
-                                                                && new Set(matchingInputs.map(({input}) =>
-                                                                    input?.value)).size === 1;
-                                                            const value = clarificationValues[question.clarificationId] ?? "";
+                                                                });
+                                                            const clarificationInput = clarificationValues[question.clarificationId];
+                                                            const value = clarificationInput?.touched
+                                                                ? clarificationInput.value
+                                                                : suggestedEstimate === null ? "" : String(suggestedEstimate);
                                                             const numericValue = value.trim() === "" ? null : Number(value);
+                                                            const acceptsSuggestedEstimate = canAcceptEstimate
+                                                                && suggestedEstimate !== null
+                                                                && numericValue === suggestedEstimate;
                                                             const excluded = work.status === "EXCLUDED";
                                                             return (
                                                                 <div key={question.clarificationId}
@@ -513,7 +531,9 @@ export function DraftAnalysisPanel({
                                                                             {!excluded && (
                                                                                 <div className="mt-2 flex flex-wrap items-end gap-2">
                                                                                     <label className="min-w-40 flex-1 text-xs font-medium text-slate-600">
-                                                                                        Megadott érték ({question.unit})
+                                                                                        {suggestedEstimate === null
+                                                                                            ? `Megadott érték (${question.unit})`
+                                                                                            : `AI-becslés, ellenőrizd (${question.unit})`}
                                                                                         <input
                                                                                             type="number"
                                                                                             min="0"
@@ -522,7 +542,10 @@ export function DraftAnalysisPanel({
                                                                                             disabled={busy}
                                                                                             onChange={(event) => setClarificationValues((current) => ({
                                                                                                 ...current,
-                                                                                                [question.clarificationId]: event.target.value,
+                                                                                                [question.clarificationId]: {
+                                                                                                    value: event.target.value,
+                                                                                                    touched: true,
+                                                                                                },
                                                                                             }))}
                                                                                             className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm"
                                                                                         />
@@ -532,23 +555,20 @@ export function DraftAnalysisPanel({
                                                                                         variant="secondary"
                                                                                         disabled={busy || numericValue === null
                                                                                             || !Number.isFinite(numericValue) || numericValue < 0}
-                                                                                        onClick={() => numericValue !== null
-                                                                                            && onResolveClarification(
-                                                                                                question.clarificationId, "PROVIDE_VALUE", numericValue)}
+                                                                                        onClick={() => {
+                                                                                            if (numericValue === null) return;
+                                                                                            if (acceptsSuggestedEstimate) {
+                                                                                                onResolveClarification(
+                                                                                                    question.clarificationId, "ACCEPT_ESTIMATE");
+                                                                                            } else {
+                                                                                                onResolveClarification(
+                                                                                                    question.clarificationId,
+                                                                                                    "PROVIDE_VALUE", numericValue);
+                                                                                            }
+                                                                                        }}
                                                                                     >
                                                                                         Érték mentése
                                                                                     </Button>
-                                                                                    {canAcceptEstimate && (
-                                                                                        <Button
-                                                                                            type="button"
-                                                                                            variant="secondary"
-                                                                                            disabled={busy}
-                                                                                            onClick={() => onResolveClarification(
-                                                                                                question.clarificationId, "ACCEPT_ESTIMATE")}
-                                                                                        >
-                                                                                            AI-becslés elfogadása
-                                                                                        </Button>
-                                                                                    )}
                                                                                     <Button
                                                                                         type="button"
                                                                                         variant="ghost"
@@ -661,12 +681,11 @@ export function DraftAnalysisPanel({
                         </ul>
                     )}
 
-                    {(coverageWarnings.length > 0 || reviewWarnings.length > 0) && (
+                    {coverageWarnings.length > 0 && (
                         <div className={coverageItems.length > 0 ? "mt-4 border-t border-amber-200 pt-3" : "mt-3"}>
-                            <h4 className="text-sm font-semibold text-amber-950">Mira - ellenőrzési
-                                figyelmeztetések</h4>
+                            <h4 className="text-sm font-semibold text-amber-950">További ellenőrzések</h4>
                             <ul className="mt-2 space-y-2">
-                                {coverageWarnings.length > 0 ? coverageWarnings.map((warning) => (
+                                {coverageWarnings.map((warning) => (
                                     <li key={warning.warningId} className="rounded-lg bg-white p-3">
                                         <div
                                             className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -686,11 +705,6 @@ export function DraftAnalysisPanel({
                                                 Az ellenőrzési döntés mentésre került.
                                             </p>
                                         )}
-                                    </li>
-                                )) : reviewWarnings.map((warning, index) => (
-                                    <li key={`${warning}-${index}`}
-                                        className="rounded-lg bg-white px-3 py-2 text-sm text-amber-950">
-                                        {warning}
                                     </li>
                                 ))}
                             </ul>

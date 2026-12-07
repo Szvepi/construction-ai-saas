@@ -46,6 +46,17 @@ class DeterministicQuantityCalculatorTest {
     }
 
     @Test
+    void reportsUnsupportedUnitsInHungarian() {
+        CalculationResult result = calculate(
+                input("area", null, "sqm"),
+                List.of(step("direct", CalculationOperation.DIRECT, "area")),
+                "direct");
+
+        assertEquals(CalculationStatus.INVALID, result.status());
+        assertEquals("Nem támogatott mértékegység: sqm", result.issues().getFirst().message());
+    }
+
+    @Test
     void calculatesPaintingAreaCoverageAndPackagePurchaseWithoutLosingRequiredLiters() {
         CalculationInput length = input("length", "5", "m");
         CalculationInput width = input("width", "4", "m");

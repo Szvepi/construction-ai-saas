@@ -88,13 +88,13 @@ public class EmailService {
             int pageSize,
             String direction) {
         if (pageNumber < 0) {
-            throw new IllegalArgumentException("page must be 0 or greater");
+            throw new IllegalArgumentException("Az oldalszám nem lehet negatív.");
         }
         if (pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("size must be between 1 and 100");
+            throw new IllegalArgumentException("Az oldalméret 1 és 100 közé essen.");
         }
         if (direction == null || !(direction.equalsIgnoreCase("asc") || direction.equalsIgnoreCase("desc"))) {
-            throw new IllegalArgumentException("direction must be 'asc' or 'desc'");
+            throw new IllegalArgumentException("A rendezés iránya érvénytelen.");
         }
         validateDraftStatus(draftStatus);
 
@@ -136,7 +136,7 @@ public class EmailService {
         try {
             EmailDraft.DraftStatus.valueOf(draftStatus);
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Unsupported draftStatus: " + draftStatus);
+            throw new IllegalArgumentException("Nem támogatott ajánlatstátusz.");
         }
     }
 
@@ -160,7 +160,7 @@ public class EmailService {
             return null;
         }
         if (query.length() > 200) {
-            throw new IllegalArgumentException("q must be at most 200 characters");
+            throw new IllegalArgumentException("A keresőkifejezés legfeljebb 200 karakter lehet.");
         }
         String escapedQuery = query.trim()
                 .toLowerCase(Locale.ROOT)
@@ -216,11 +216,11 @@ public class EmailService {
         if (newCategory == null
                 || newCategory == EmailCategory.CLASSIFICATION_REVIEW
                 || newCategory == EmailCategory.UNCLASSIFIED) {
-            throw new IllegalArgumentException("Choose a final email category");
+            throw new IllegalArgumentException("Válassz végleges e-mail-kategóriát.");
         }
 
         email = emailRepository.findByIdForClassificationUpdate(emailId)
-                .orElseThrow(() -> new IllegalArgumentException("Email not found: " + emailId));
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található."));
         email.setCategory(newCategory);
         email.setClassificationSource("MANUAL");
         email.setClassificationStatus("CLASSIFIED");
@@ -250,7 +250,7 @@ public class EmailService {
         }
         String recipient = normalizeEmail(request.customerEmail(), false);
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+                .orElseThrow(() -> new IllegalArgumentException("A felhasználó nem található."));
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         Email email = new Email();
         email.setUser(user);
@@ -287,7 +287,7 @@ public class EmailService {
     private Email requireOwnedEmail(Long userId, Long emailId) {
         return emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
-                .orElseThrow(() -> new IllegalArgumentException("Email not found or access denied"));
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található, vagy nincs hozzáférésed."));
     }
 
     private String normalizeEmail(String value, boolean required) {

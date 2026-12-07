@@ -16,73 +16,74 @@ public final class DraftQuoteSnapshotValidator {
 
     public List<String> validate(DraftQuoteSnapshot snapshot) {
         if (snapshot == null) {
-            return List.of("A quote snapshot is required.");
+            return List.of("Az ajánlati adatok hiányoznak.");
         }
         if (snapshot.fingerprint() == null || !FINGERPRINT.matcher(snapshot.fingerprint()).matches()) {
-            return List.of("A quote snapshot requires a SHA-256 fingerprint.");
+            return List.of("Az ajánlati adatok ellenőrző ujjlenyomata érvénytelen.");
         }
         Set<String> workIds = new HashSet<>();
         Set<String> clarificationIds = new HashSet<>();
         Set<String> clarificationTargets = new HashSet<>();
         for (DraftQuoteSnapshot.QuoteWorkSnapshot work : snapshot.workItems()) {
             if (work == null || !validId(work.workId()) || !workIds.add(work.workId())) {
-                return List.of("Work identifiers must be present and unique.");
+                return List.of("A munkák azonosítóinak megadása kötelező, és egyedinek kell lenniük.");
             }
             if (work.settlementMode() == null || work.source() == null) {
-                return List.of("Each work item requires a source and settlement mode.");
+                return List.of("Minden munkánál meg kell adni a forrást és az elszámolási módot.");
             }
             if (work.source() == InputSource.CATALOG_DEFAULT
                     || work.source() == InputSource.CONTRACTOR_PROFILE) {
-                return List.of("A work request cannot claim catalog or contractor provenance.");
+                return List.of("A munkakérés nem jelölhető katalógus- vagy vállalkozói profilból származónak.");
             }
             if (work.recognitionStatus() == null) {
-                return List.of("Each work item requires a recognition status.");
+                return List.of("Minden munkához meg kell adni a felismerés állapotát.");
             }
             if (work.customerRequestedQuantity() != null
                     && (work.customerRequestedUnit() == null || work.customerRequestedUnit().isBlank())) {
-                return List.of("A requested quantity requires its unit.");
+                return List.of("A kért mennyiség mértékegysége hiányzik.");
             }
             if (work.customerRequestedQuantity() != null) {
                 try {
                     if (work.customerRequestedQuantity()
                             .convertTo(QuantityUnit.fromCode(work.customerRequestedUnit()))
                             .value().compareTo(work.customerRequestedQuantity().value()) != 0) {
-                        return List.of("A requested quantity must match its stated unit.");
+                        return List.of("A kért mennyiségnek meg kell egyeznie a megadott mértékegységgel.");
                     }
                 } catch (IllegalArgumentException exception) {
-                    return List.of("A requested quantity requires a supported unit.");
+                    return List.of("A kért mennyiség mértékegysége nem támogatott.");
                 }
             }
             if ((work.source() == InputSource.CUSTOMER_EMAIL
                     || work.source() == InputSource.CUSTOMER_SUPPLEMENT)
                     && (work.sourceEvidence() == null || work.sourceEvidence().isBlank())) {
-                return List.of("A customer-sourced work item requires source evidence.");
+                return List.of("Az ügyfélnek tulajdonított munkához ellenőrizhető forrásszöveg szükséges.");
             }
             if (work.source() == InputSource.AI_ASSUMPTION
                     && work.customerRequestedQuantity() != null) {
-                return List.of("An AI assumption cannot be stored as a customer-requested quantity.");
+                return List.of("Az AI-becslés nem tárolható ügyfél által megadott mennyiségként.");
             }
             if (work.unmappedLines().stream().anyMatch(line ->
                     line == null || line.reason() == null || line.reason().isBlank())) {
-                return List.of("Each unmapped line must retain an explanation for its review status.");
+                return List.of("Minden be nem sorolt ajánlati sornál meg kell őrizni az ellenőrzés magyarázatát.");
             }
             for (DraftQuoteSnapshot.UnmappedLineSnapshot unmapped : work.unmappedLines()) {
                 if (unmapped.suggestedCalculationPlan() == null) {
                     continue;
                 }
                 if (!planValidator.validate(unmapped.suggestedCalculationPlan()).isEmpty()) {
-                    return List.of("An unmapped work item contains an invalid suggested calculation plan.");
+                    return List.of("A be nem sorolt munkához érvénytelen javasolt számítási terv tartozik.");
                 }
                 for (CalculationInput input : unmapped.suggestedCalculationPlan().inputs()) {
                     if (input.source() == InputSource.CATALOG_DEFAULT
                             || input.source() == InputSource.CONTRACTOR_PROFILE
+                            || input.source() == InputSource.AI_INFERENCE
                             || input.source() == InputSource.USER_OVERRIDE
                             || (input.source() == InputSource.AI_ASSUMPTION && input.approved())
                             || ((input.source() == InputSource.CUSTOMER_EMAIL
                             || input.source() == InputSource.CUSTOMER_SUPPLEMENT)
                             && input.value() != null
                             && (input.evidence() == null || input.evidence().isBlank()))) {
-                        return List.of("An unmapped calculation plan contains untrusted parameter provenance.");
+                        return List.of("A be nem sorolt számítási terv nem ellenőrzött paraméterforrást tartalmaz.");
                     }
                 }
             }
@@ -94,17 +95,17 @@ public final class DraftQuoteSnapshotValidator {
                         || clarification.status() == null
                         || clarification.question() == null || clarification.question().isBlank()
                         || clarification.question().length() > 2_000) {
-                    return List.of("A clarification question must have unique identifiers, text, and status.");
+                    return List.of("A pontosító kérdéshez egyedi azonosító, szöveg és állapot szükséges.");
                 }
                 try {
                     QuantityUnit.fromCode(clarification.unit());
                 } catch (IllegalArgumentException exception) {
-                    return List.of("A clarification question requires a supported input unit.");
+                    return List.of("A pontosító kérdés csak támogatott mértékegységű számítási bemenethez kapcsolható.");
                 }
                 String target = work.workId() + "|" + clarification.lineItemId()
                         + "|" + clarification.parameterId();
                 if (!clarificationTargets.add(target)) {
-                    return List.of("A work item cannot contain duplicate clarification questions for one input.");
+                    return List.of("Egy munkán belül ugyanahhoz a bemenethez csak egy pontosító kérdés tartozhat.");
                 }
             }
         }
@@ -115,41 +116,41 @@ public final class DraftQuoteSnapshotValidator {
         Set<String> worksWithLines = new HashSet<>();
         for (DraftQuoteSnapshot.QuoteLineSnapshot line : snapshot.lineItems()) {
             if (line == null || !validId(line.lineItemId()) || !lineIds.add(line.lineItemId())) {
-                return List.of("Quote line identifiers must be present and unique.");
+                return List.of("Az ajánlati sorok azonosítóinak megadása kötelező, és egyedinek kell lenniük.");
             }
             linesById.put(line.lineItemId(), line);
             if (!workIds.contains(line.workId())) {
-                return List.of("Each quote line must reference an existing work item.");
+                return List.of("Minden ajánlati sornak egy létező munkához kell kapcsolódnia.");
             }
             worksWithLines.add(line.workId());
             if (line.catalogItemId() != null && line.catalogItem() == null) {
-                return List.of("A catalog item reference requires a frozen catalog snapshot.");
+                return List.of("A katalógustétel hivatkozásához rögzített katalógusadat szükséges.");
             }
             if (line.chargeable()
                     && (line.catalogItem() == null || line.catalogItem().netSellingUnitPrice() == null
                     || (line.catalogItemId() == null && !line.userOverrideLine()))) {
-                return List.of("A chargeable quote line requires a catalog price or a validated manual origin.");
+                return List.of("A számlázható ajánlati sorhoz katalógusár vagy ellenőrzött kézi ár szükséges.");
             }
             if (line.userOverrideLine()
                     && (line.catalogItemId() != null || line.catalogItem() == null
                     || line.manualNetUnitPrice() == null || line.manualPriceReason() == null
                     || !line.manualPriceReason().startsWith("USER_OVERRIDE:"))) {
-                return List.of("A manual quote line must be clearly marked and cannot claim a catalog item.");
+                return List.of("A kézi ajánlati sort egyértelműen kéziként kell jelölni, katalógustétel nem rendelhető hozzá.");
             }
             DraftQuoteSnapshot.QuoteWorkSnapshot work = snapshot.workItems().stream()
                     .filter(item -> item.workId().equals(line.workId()))
                     .findFirst().orElseThrow();
             if (line.settlementMode() == null || line.settlementMode() != work.settlementMode()) {
-                return List.of("A quote line must use its work item's settlement mode.");
+                return List.of("Az ajánlati sornak a munkához tartozó elszámolási módot kell használnia.");
             }
             if (line.catalogItem() != null && line.catalogItem().itemType() == null) {
-                return List.of("A frozen catalog snapshot requires an item type.");
+                return List.of("A rögzített katalógusadatból hiányzik a tétel típusa.");
             }
             if (line.catalogItem() != null) {
                 try {
                     QuantityUnit.fromCode(line.catalogItem().unit());
                 } catch (IllegalArgumentException exception) {
-                    return List.of("A frozen catalog snapshot requires a supported unit.");
+                    return List.of("A rögzített katalógusadat mértékegysége nem támogatott.");
                 }
                 if (line.catalogItem().netSellingUnitPrice() == null
                         || line.catalogItem().netSellingUnitPrice().signum() < 0
@@ -157,53 +158,53 @@ public final class DraftQuoteSnapshotValidator {
                         && line.catalogItem().netProcurementUnitCost().signum() < 0)
                         || (line.catalogItem().estimatedOwnLaborUnitCost() != null
                         && line.catalogItem().estimatedOwnLaborUnitCost().signum() < 0)) {
-                    return List.of("Frozen catalog prices and costs must be non-negative.");
+                    return List.of("A rögzített katalógusárak és költségek nem lehetnek negatívak.");
                 }
                 List<String> configErrors = configValidator.validate(line.catalogItem().calculationConfig());
                 if (!configErrors.isEmpty()) {
-                    return List.of("A frozen catalog calculation configuration is invalid.");
+                    return List.of("A rögzített katalógus számítási beállítása érvénytelen.");
                 }
             }
             if (line.calculationResult() == null) {
-                return List.of("Each quote line must retain its calculation status.");
+                return List.of("Minden ajánlati sornál meg kell őrizni a számítás állapotát.");
             }
             if (line.netLineTotal() != null && line.netLineTotal().signum() < 0) {
-                return List.of("A quote line total cannot be negative.");
+                return List.of("Az ajánlati sor végösszege nem lehet negatív.");
             }
             if ((line.manualNetUnitPrice() == null) != (line.manualPriceReason() == null)
                     || (line.manualNetUnitPrice() != null
                     && (line.manualNetUnitPrice().signum() <= 0
                     || line.manualPriceReason().isBlank()))) {
-                return List.of("A manual unit price requires a positive amount and an audit reason.");
+                return List.of("A kézi egységárnak pozitívnak kell lennie, és indoklást kell megadni hozzá.");
             }
             if (hasCalculatedQuantity(line.calculationResult().status())) {
                 if (line.requiredQuantity() == null || line.calculationResult().quantity() == null) {
-                    return List.of("A valid calculation must retain its calculated quantity.");
+                    return List.of("Érvényes számításnál meg kell őrizni a kiszámított mennyiséget.");
                 }
                 if (line.calculationPlan() == null
                         || !planValidator.validate(line.calculationPlan()).isEmpty()) {
-                    return List.of("A valid calculation must retain a valid calculation plan.");
+                    return List.of("Érvényes számításnál meg kell őrizni az érvényes számítási tervet.");
                 }
                 try {
                     if (line.requiredQuantity().convertTo(line.calculationResult().quantity().unit())
                             .value().compareTo(line.calculationResult().quantity().value()) != 0) {
-                        return List.of("The stored required quantity must match the calculation result.");
+                        return List.of("A tárolt szükséges mennyiségnek egyeznie kell a számítás eredményével.");
                     }
                     if (line.catalogItem() != null) {
                         line.requiredQuantity().convertTo(QuantityUnit.fromCode(line.catalogItem().unit()));
                     }
                 } catch (IllegalArgumentException exception) {
-                    return List.of("The stored required quantity must use a compatible unit.");
+                    return List.of("A tárolt szükséges mennyiség mértékegysége nem kompatibilis.");
                 }
                 if (line.userOverrideQuantity() != null) {
                     if (line.customerChargeQuantity() == null
                             || line.userOverrideQuantity().value().signum() <= 0) {
-                        return List.of("A manual quantity override must be positive.");
+                        return List.of("A kézzel megadott mennyiségnek pozitívnak kell lennie.");
                     }
                     try {
                         line.userOverrideQuantity().convertTo(line.customerChargeQuantity().unit());
                     } catch (IllegalArgumentException exception) {
-                        return List.of("A manual quantity override must use a compatible unit.");
+                        return List.of("A kézzel megadott mennyiség mértékegysége nem kompatibilis.");
                     }
                 }
                 if (line.requirements().stream().anyMatch(requirement ->
@@ -211,7 +212,7 @@ public final class DraftQuoteSnapshotValidator {
                                 || requirement.customerChargeQuantity() == null
                                 || (requirement.component() == ChargeComponent.MATERIAL
                                 && requirement.procurementQuantity() == null))) {
-                    return List.of("A valid calculation must retain all requirement quantities.");
+                    return List.of("Érvényes számításnál meg kell őrizni minden költségigény mennyiségét.");
                 }
             } else if (line.requiredQuantity() != null
                     || line.procurementQuantity() != null
@@ -223,31 +224,31 @@ public final class DraftQuoteSnapshotValidator {
                             || requirement.allowanceAdjustedQuantity() != null
                             || requirement.procurementQuantity() != null
                             || requirement.customerChargeQuantity() != null))) {
-                return List.of("An incomplete or invalid calculation cannot retain a final quantity or price.");
+                return List.of("Hiányos vagy érvénytelen számítás nem tartalmazhat végleges mennyiséget vagy árat.");
             }
             if (line.requirements().isEmpty()) {
-                return List.of("A quote line must cover at least one charge requirement.");
+                return List.of("Az ajánlati sornak legalább egy költségigényt le kell fednie.");
             }
             for (DraftQuoteSnapshot.RequirementSnapshot requirement : line.requirements()) {
                 if (requirement == null || !validId(requirement.requirementId())
                         || !requirementIds.add(requirement.requirementId())) {
-                    return List.of("Requirement identifiers must be present and charged at most once.");
+                    return List.of("A költségigények azonosítóinak megadása kötelező, és csak egyszer számolhatók el.");
                 }
                 if (requirement.component() == null) {
-                    return List.of("Each quote requirement must have a charge component.");
+                    return List.of("Minden költségigényhez meg kell adni a díj összetevőjét.");
                 }
                 if (requirement.requiredQuantity() != null
                         && requirement.requiredQuantity().value().signum() < 0) {
-                    return List.of("Requirement quantities cannot be negative.");
+                    return List.of("A költségigény mennyisége nem lehet negatív.");
                 }
                 if (hasCalculatedQuantity(line.calculationResult().status())) {
                     if (requirement.component() == ChargeComponent.MATERIAL
                             && requirement.allowanceAdjustedQuantity() == null) {
-                        return List.of("A valid material requirement must retain its allowance-adjusted quantity.");
+                        return List.of("Érvényes anyagigénynél meg kell őrizni a ráhagyással növelt mennyiséget.");
                     }
                     if (requirement.component() != ChargeComponent.MATERIAL
                             && requirement.allowanceAdjustedQuantity() != null) {
-                        return List.of("Only material requirements may have an allowance-adjusted quantity.");
+                        return List.of("Ráhagyással növelt mennyiség csak anyagigénynél adható meg.");
                     }
                     try {
                         QuantityUnit resultUnit = line.requiredQuantity().unit();
@@ -257,45 +258,45 @@ public final class DraftQuoteSnapshotValidator {
                             requirement.allowanceAdjustedQuantity().convertTo(resultUnit);
                             requirement.procurementQuantity().convertTo(resultUnit);
                         } else if (requirement.procurementQuantity() != null) {
-                            return List.of("Only material requirements may have procurement quantities.");
+                            return List.of("Beszerzési mennyiség csak anyagigénynél adható meg.");
                         }
                     } catch (IllegalArgumentException exception) {
-                        return List.of("Requirement quantities must use compatible units.");
+                        return List.of("A költségigények mennyiségeinek kompatibilis mértékegységet kell használniuk.");
                     }
                 }
                 if (requirement.component() == ChargeComponent.OTHER
                         && requirement.netUnitCost() != null) {
-                    return List.of("Other costs must be persisted as direct amounts, not unit costs.");
+                    return List.of("Az egyéb költségeket közvetlen összegként, nem egységköltségként kell rögzíteni.");
                 }
                 if (requirement.component() != ChargeComponent.OTHER
                         && requirement.directCost() != null) {
-                    return List.of("Only other costs may contain a fixed direct cost.");
+                    return List.of("Rögzített közvetlen költség csak egyéb költséghez adható meg.");
                 }
                 if ((requirement.netUnitCost() != null && requirement.netUnitCost().signum() < 0)
                         || (requirement.directCost() != null && requirement.directCost().signum() < 0)) {
-                    return List.of("Requirement cost values cannot be negative.");
+                    return List.of("A költségigény költségértékei nem lehetnek negatívak.");
                 }
                 if (line.settlementMode() != SettlementMode.MATERIAL_AND_LABOR
                         && requirement.component() == ChargeComponent.MATERIAL && line.chargeable()) {
-                    return List.of("The work's settlement mode does not allow a customer material charge.");
+                    return List.of("A munka elszámolási módja nem teszi lehetővé az anyag ügyfélre terhelését.");
                 }
                 if (line.catalogItem() != null
                         && !supports(line.catalogItem().itemType(), requirement.component())) {
-                    return List.of("A catalog item cannot be charged as an incompatible component.");
+                    return List.of("A katalógustétel nem számlázható ebben a díjösszetevőben.");
                 }
             }
             if (line.assumptionsApproved()
                     && (line.approvedFingerprint() == null
                     || !FINGERPRINT.matcher(line.approvedFingerprint()).matches())) {
-                return List.of("Approved assumptions must reference a SHA-256 calculation fingerprint.");
+                return List.of("A jóváhagyott becslésnek érvényes számítási ellenőrző ujjlenyomatra kell hivatkoznia.");
             }
             if (!line.chargeable() && line.netLineTotal() != null
                     && line.netLineTotal().signum() != 0) {
-                return List.of("A non-chargeable quote line cannot have a line total.");
+                return List.of("Nem számlázható ajánlati sornak nem lehet végösszege.");
             }
             if (line.procurementPackageCount() != null
                     && line.procurementPackageCount().unit() != QuantityUnit.EACH) {
-                return List.of("A procurement package count must use the item-count unit.");
+                return List.of("A beszerzési csomagok számát darab mértékegységben kell megadni.");
             }
             if (line.calculationPlan() != null) {
                 List<String> provenanceErrors = validateInputProvenance(
@@ -318,27 +319,27 @@ public final class DraftQuoteSnapshotValidator {
             for (DraftQuoteSnapshot.ClarificationSnapshot clarification : work.clarificationQuestions()) {
                 DraftQuoteSnapshot.QuoteLineSnapshot line = linesById.get(clarification.lineItemId());
                 if (line == null || !work.workId().equals(line.workId()) || line.calculationPlan() == null) {
-                    return List.of("A clarification question must reference a calculation line in its work item.");
+                    return List.of("A pontosító kérdésnek a saját munkájához tartozó számítási sorra kell hivatkoznia.");
                 }
                 CalculationInput input = line.calculationPlan().inputs().stream()
                         .filter(candidate -> clarification.parameterId().equals(candidate.id()))
                         .findFirst().orElse(null);
                 if (input == null || !clarification.unit().equals(input.unit())) {
-                    return List.of("A clarification question must reference an existing calculation input and unit.");
+                    return List.of("A pontosító kérdésnek létező számítási bemenetre és annak mértékegységére kell hivatkoznia.");
                 }
                 if (clarification.status() == DraftQuoteSnapshot.ClarificationStatus.ANSWERED
                         && (input.value() == null || !input.approved())) {
-                    return List.of("An answered clarification requires an approved calculation input.");
+                    return List.of("A megválaszolt pontosításhoz jóváhagyott számítási bemenet szükséges.");
                 }
             }
             if (work.recognitionStatus() == WorkRecognitionStatus.MAPPED
                     && !worksWithLines.contains(work.workId())) {
-                return List.of("A mapped work item must have at least one directly linked quote line.");
+                return List.of("A besorolt munkához legalább egy közvetlenül kapcsolódó ajánlati sor szükséges.");
             }
             if (work.source() == InputSource.USER_OVERRIDE
                     && snapshot.lineItems().stream().noneMatch(line ->
                     line.workId().equals(work.workId()) && line.userOverrideLine())) {
-                return List.of("A manually created work item must retain its manually sourced quote line.");
+                return List.of("A kézzel felvett munkához meg kell őrizni a kézzel létrehozott ajánlati sort.");
             }
         }
         return List.of();
@@ -360,7 +361,7 @@ public final class DraftQuoteSnapshotValidator {
                     && catalogItem != null && catalogItem.calculationConfig() != null
                     && catalogItem.calculationConfig().materialAllowancePercent() != null;
             if (!allowed.contains(step.operation()) && !configuredAllowance) {
-                return List.of("The calculation plan contains an operation not allowed by the frozen catalog.");
+                return List.of("A számítási terv olyan műveletet tartalmaz, amelyet a rögzített katalógus nem engedélyez.");
             }
         }
         return List.of();
@@ -377,33 +378,37 @@ public final class DraftQuoteSnapshotValidator {
                 ? java.util.Map.of() : catalogItem.calculationConfig().defaultParameters();
         for (CalculationInput input : plan.inputs()) {
             if (input == null || input.source() == null) {
-                return List.of("Each calculation input must retain its source.");
+                return List.of("Minden számítási bemenetnél meg kell őrizni a forrást.");
             }
             if (strictUnits && input.value() != null) {
                 try {
                     new Quantity(input.value(), QuantityUnit.fromCode(input.unit()));
                 } catch (IllegalArgumentException exception) {
-                    return List.of("A calculation input has an invalid value or unit.");
+                    return List.of("A számítási bemenet értéke vagy mértékegysége érvénytelen.");
                 }
             }
             if ((input.source() == InputSource.CUSTOMER_EMAIL
                     || input.source() == InputSource.CUSTOMER_SUPPLEMENT)
                     && input.value() != null
                     && (!input.approved() || input.evidence() == null || input.evidence().isBlank())) {
-                return List.of("A customer-provided value requires validated evidence.");
+                return List.of("Az ügyfél által megadott értékhez ellenőrzött forrásszöveg szükséges.");
             }
             if (input.source() == InputSource.AI_ASSUMPTION && input.approved()
                     && !assumptionsApproved) {
-                return List.of("An AI assumption cannot be trusted without an explicit user decision.");
+                return List.of("Az AI-becslés csak kifejezett felhasználói döntés után tekinthető jóváhagyottnak.");
+            }
+            if (input.source() == InputSource.AI_INFERENCE
+                    && !StandardCalculationInference.isValid(input, plan.inputs())) {
+                return List.of("Az AI-következtetés nem felel meg támogatott, ellenőrzött szabálynak.");
             }
             if (input.source() == InputSource.USER_OVERRIDE
                     && (!input.approved() || input.evidence() == null || input.evidence().isBlank())) {
-                return List.of("A user-provided calculation input requires an explicit value and audit evidence.");
+                return List.of("A felhasználó által megadott számítási bemenethez konkrét érték és ellenőrzési nyom szükséges.");
             }
             if ((input.source() == InputSource.CATALOG_DEFAULT
                     || input.source() == InputSource.CONTRACTOR_PROFILE)
                     && !input.approved()) {
-                return List.of("A backend-calculated or configured input must be verified.");
+                return List.of("A rendszer által számított vagy beállított bemenetet ellenőrizni kell.");
             }
             if (input.source() == InputSource.CATALOG_DEFAULT
                     || input.source() == InputSource.CONTRACTOR_PROFILE) {
@@ -412,16 +417,16 @@ public final class DraftQuoteSnapshotValidator {
                         && catalogItem != null && catalogItem.calculationConfig() != null
                         && catalogItem.calculationConfig().materialAllowancePercent() != null;
                 if (!input.approved() || (configured == null && !materialAllowance)) {
-                    return List.of("A configured input source must exist in the frozen catalog snapshot.");
+                    return List.of("A beállított bemenet forrásának szerepelnie kell a rögzített katalógusadatok között.");
                 }
                 if (configured != null && (!configured.value().equals(input.value())
                         || !configured.unit().equals(input.unit())
                         || configured.source() != input.source())) {
-                    return List.of("A configured input must match the frozen catalog default.");
+                    return List.of("A beállított bemenetnek egyeznie kell a rögzített katalógusalapértékkel.");
                 }
                 if (materialAllowance && input.value().compareTo(
                         catalogItem.calculationConfig().materialAllowancePercent()) != 0) {
-                    return List.of("The material allowance must match the frozen catalog configuration.");
+                    return List.of("Az anyagráhagyásnak egyeznie kell a rögzített katalógusbeállítással.");
                 }
             }
         }

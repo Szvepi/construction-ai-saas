@@ -83,7 +83,6 @@ export function DraftPanel({
     const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
     const [netQuotePrice, setNetQuotePrice] = useState<number | null>(null);
     const [calculationStatus, setCalculationStatus] = useState<CalculationStatus | null>(null);
-    const [reviewWarnings, setReviewWarnings] = useState<string[]>([]);
     const [coverageItems, setCoverageItems] = useState<CoverageWorkItem[]>([]);
     const [coverageWarnings, setCoverageWarnings] = useState<CoverageWarning[]>([]);
     const [analysisFresh, setAnalysisFresh] = useState(true);
@@ -248,7 +247,6 @@ export function DraftPanel({
             setQuoteSnapshot(currentEmail.draftEmail.quoteSnapshot ?? null);
             setNetQuotePrice(currentEmail.draftEmail.netQuotePrice ?? null);
             setCalculationStatus(currentEmail.draftEmail.calculationStatus ?? null);
-            setReviewWarnings(currentEmail.draftEmail.reviewWarnings ?? []);
             setCoverageItems(currentEmail.draftEmail.coverageItems ?? []);
             setCoverageWarnings(currentEmail.draftEmail.coverageWarnings ?? []);
             setAnalysisFresh(currentEmail.draftEmail.analysisFresh ?? true);
@@ -295,7 +293,6 @@ export function DraftPanel({
             setQuoteSnapshot(null);
             setNetQuotePrice(null);
             setCalculationStatus(null);
-            setReviewWarnings([]);
             setCoverageItems([]);
             setCoverageWarnings([]);
             setAnalysisFresh(true);
@@ -370,7 +367,6 @@ export function DraftPanel({
             setQuoteSnapshot(data.quoteSnapshot ?? null);
             setNetQuotePrice(data.netQuotePrice ?? null);
             setCalculationStatus(data.calculationStatus ?? null);
-            setReviewWarnings(data.reviewWarnings ?? []);
             setCoverageItems(data.coverageItems ?? []);
             setCoverageWarnings(data.coverageWarnings ?? []);
             setAnalysisFresh(data.analysisFresh);
@@ -946,7 +942,6 @@ export function DraftPanel({
                 clientName={clientName}
                 additionalNotes={additionalNotes}
                 includeAdditionalNotes={includeAdditionalNotes}
-                reviewWarnings={reviewWarnings}
                 coverageItems={coverageItems}
                 coverageWarnings={coverageWarnings}
                 savedCoverageDecisionId={savedCoverageDecisionId}

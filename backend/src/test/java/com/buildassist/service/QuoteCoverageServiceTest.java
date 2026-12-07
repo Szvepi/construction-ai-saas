@@ -17,9 +17,11 @@ import com.buildassist.calculation.WorkRecognitionStatus;
 import com.buildassist.dto.AiDtos.CoverageDecision;
 import com.buildassist.dto.AiDtos.CoverageStatus;
 import com.buildassist.dto.AiDtos.CoverageWorkItem;
+import com.buildassist.dto.AiDtos.CoverageWarning;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -96,6 +98,29 @@ class QuoteCoverageServiceTest {
         assertEquals(1, coverage.size());
         assertEquals("email-work", coverage.getFirst().workId());
         assertTrue(response.unresolvedIssues().isEmpty());
+    }
+
+    @Test
+    void hidesWarningsAlreadyHandledByAParameterClarificationAndInternalDiagnostics() {
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "work-ceiling", "Mennyezet festése", InputSource.CUSTOMER_EMAIL,
+                null, null, SettlementMode.MATERIAL_AND_LABOR,
+                WorkRecognitionStatus.MAPPED, 100L, "Mennyezet festése",
+                "A mennyezet festése.", true, List.of(), List.of(), List.of(),
+                List.of(new DraftQuoteSnapshot.ClarificationSnapshot(
+                        "clarification-ceiling", "line-ceiling", "ceilingArea", "m2",
+                        "Kérlek add meg a mennyezet területét (m²).",
+                        DraftQuoteSnapshot.ClarificationStatus.OPEN)));
+        DraftQuoteSnapshot quote = snapshot(List.of(work), List.of());
+
+        List<CoverageWarning> visible = service.warningItems(List.of(
+                        "A mennyezet területe megerősítendő.",
+                        "Egy AI-pontosító kérdés nem kapcsolható hiányzó számítási bemenethez.",
+                        "Az ajánlat egyik sora 0 Ft nettó egységárú. Ellenőrizd, hogy ez tudatos-e."),
+                Set.of(), quote);
+
+        assertEquals(1, visible.size());
+        assertTrue(visible.getFirst().text().contains("0 Ft nettó egységárú"));
     }
 
     @Test

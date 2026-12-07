@@ -25,7 +25,7 @@ public record MaterialRequirement(
                 || allowanceAdjustedQuantity.value().signum() < 0
                 || procurementQuantity.value().signum() < 0
                 || customerChargedQuantity.value().signum() < 0) {
-            throw new IllegalArgumentException("Material quantities cannot be negative.");
+            throw new IllegalArgumentException("Az anyagmennyiségek nem lehetnek negatívak.");
         }
     }
 

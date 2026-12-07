@@ -87,7 +87,7 @@ public class EmailClassificationService {
         }
         int maxLimit = properties.getMaxReclassificationBatch();
         if (requestedLimit < 1 || requestedLimit > maxLimit) {
-            throw new IllegalArgumentException("limit must be between 1 and " + maxLimit);
+            throw new IllegalArgumentException("A feldolgozási korlát 1 és " + maxLimit + " közé essen.");
         }
         GmailConnection connection = connections.findByUserId(userId)
                 .orElseThrow(() -> new IllegalStateException("Gmail not connected for user " + userId));

@@ -25,6 +25,7 @@ import com.buildassist.repository.EmailDraftRepository;
 import com.buildassist.repository.EmailRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -565,6 +566,50 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void acceptingAnEstimatePreservesApprovalWhileAnotherInputStillNeedsAValue() throws Exception {
+        configureCrushedStoneCatalog(null);
+        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(mappedCrushedStoneEstimateWithMissingCustomerInputExtraction());
+
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.ClarificationSnapshot estimateQuestion = work.clarificationQuestions().stream()
+                .filter(question -> question.parameterId().equals("thickness"))
+                .findFirst().orElseThrow();
+        DraftQuoteSnapshot.ClarificationSnapshot missingInputQuestion = work.clarificationQuestions().stream()
+                .filter(question -> question.parameterId().equals("access_width"))
+                .findFirst().orElseThrow();
+
+        DraftDtos.GenerateDraftResponse resolved = aiDraftService.resolveClarifications(
+                DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
+                        List.of(new DraftDtos.ClarificationAnswer(
+                                estimateQuestion.clarificationId(),
+                                DraftDtos.ClarificationAction.ACCEPT_ESTIMATE,
+                                null)),
+                        analysis.draftVersion()), USER_ID);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot line = resolved.quoteSnapshot().lineItems().getFirst();
+        CalculationInput thickness = line.calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("thickness")).findFirst().orElseThrow();
+        assertEquals(InputSource.AI_ASSUMPTION, thickness.source());
+        assertTrue(thickness.approved());
+        assertTrue(line.assumptionsApproved());
+        assertEquals(com.buildassist.calculation.CalculationStatus.NEEDS_INPUT,
+                line.calculationResult().status());
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.ANSWERED,
+                resolved.quoteSnapshot().workItems().getFirst().clarificationQuestions().stream()
+                        .filter(question -> question.clarificationId().equals(estimateQuestion.clarificationId()))
+                        .findFirst().orElseThrow().status());
+        assertEquals(DraftQuoteSnapshot.ClarificationStatus.OPEN,
+                resolved.quoteSnapshot().workItems().getFirst().clarificationQuestions().stream()
+                        .filter(question -> question.clarificationId().equals(missingInputQuestion.clarificationId()))
+                        .findFirst().orElseThrow().status());
+    }
+
+    @Test
     void unmappedCrushedStoneUsesUserThicknessAndPersistsCalculatedQuantityAndPrice() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
@@ -845,6 +890,38 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void acceptsManualQuoteQuantityWhenTheCalculationPlanHasNoUnambiguousOutput() throws Exception {
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
+                Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(ambiguousOutputExtraction());
+
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
+        assertNull(original.quantity());
+        assertEquals(com.buildassist.calculation.CalculationStatus.INVALID, analysis.calculationStatus());
+
+        DraftDtos.GenerateDraftResponse saved = aiDraftService.saveDraft(DRAFT_ID,
+                new DraftDtos.SaveDraftRequest(
+                        analysis.clientName(),
+                        List.of(new AiDtos.DraftLineItem(
+                                original.name(), original.unit(), new BigDecimal("12"),
+                                original.unitPrice(), null, original.lineItemId(), original.catalogItemId(),
+                                original.priceBasis(), original.priceOverridden(), original.priceOverrideReason(),
+                                original.catalogUnitPrice(), original.assumptionsApproved(),
+                                original.calculationParameters(), original.userOverrideLine(), original.itemType())),
+                        null, true, analysis.draftVersion()),
+                USER_ID);
+
+        assertEquals(new BigDecimal("42000"), saved.netQuotePrice());
+        assertEquals(new BigDecimal("12"), saved.lineItems().getFirst().quantity());
+        assertEquals(com.buildassist.calculation.CalculationStatus.VALID,
+                saved.quoteSnapshot().lineItems().getFirst().calculationResult().status());
+        assertEquals("manualDirect",
+                saved.quoteSnapshot().lineItems().getFirst().calculationPlan().outputReference());
+    }
+
+    @Test
     void finalizeSendsCentralQuoteEmailAndMarksDraftSentOnlyOnce() throws Exception {
         DraftDtos.AnalysisResponse analysis = prepareValidDraftForFinalization();
         DraftDtos.FinalizeDraftRequest request = new DraftDtos.FinalizeDraftRequest(
@@ -1050,6 +1127,34 @@ class AiDraftServiceCoverageTest {
                 base.unmappedRequests(), base.reviewWarnings());
     }
 
+    private AiQuoteDtos.StructuredExtraction mappedCrushedStoneEstimateWithMissingCustomerInputExtraction() {
+        AiQuoteDtos.StructuredExtraction base = mappedCrushedStoneEstimateExtraction();
+        AiQuoteDtos.WorkProposal originalWork = base.workItems().getFirst();
+        AiQuoteDtos.LineProposal originalLine = originalWork.proposedLines().getFirst();
+        AiQuoteDtos.PlanProposal originalPlan = originalLine.calculationPlan();
+        List<AiQuoteDtos.InputProposal> inputs = new ArrayList<>(originalPlan.inputs());
+        inputs.add(new AiQuoteDtos.InputProposal(
+                "access_width", null, "m", "CUSTOMER_EMAIL", null));
+        AiQuoteDtos.LineProposal line = new AiQuoteDtos.LineProposal(
+                originalLine.lineRef(), originalLine.catalogItemId(),
+                new AiQuoteDtos.PlanProposal(inputs, originalPlan.steps(),
+                        originalPlan.outputReference(), originalPlan.reviewReasons()),
+                originalLine.procurementOutputReference(), originalLine.procurementPackageCountReference(),
+                originalLine.explanation(), originalLine.assumptions());
+        List<AiQuoteDtos.MissingParameter> missingParameters =
+                new ArrayList<>(originalWork.missingParameters());
+        missingParameters.add(new AiQuoteDtos.MissingParameter(
+                "access_width", "m", "A munkaterület szélessége hiányzik."));
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                originalWork.workRef(), originalWork.description(), originalWork.explicitlyRequested(),
+                originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
+                originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
+                originalWork.explanation(), List.of(line), missingParameters, originalWork.assumptions(),
+                originalWork.clarificationQuestions());
+        return new AiQuoteDtos.StructuredExtraction(base.clientName(), List.of(work),
+                base.unmappedRequests(), base.reviewWarnings());
+    }
+
     private AiQuoteDtos.StructuredExtraction invalidOperationExtraction() {
         AiQuoteDtos.StructuredExtraction extraction = validExtraction();
         AiQuoteDtos.WorkProposal work = extraction.workItems().getFirst();
@@ -1070,6 +1175,32 @@ class AiDraftServiceCoverageTest {
         return new AiQuoteDtos.StructuredExtraction(
                 extraction.clientName(), List.of(invalidWork), List.of(),
                 List.of("A képletet ellenőrizd."));
+    }
+
+    private AiQuoteDtos.StructuredExtraction ambiguousOutputExtraction() {
+        AiQuoteDtos.StructuredExtraction extraction = validExtraction();
+        AiQuoteDtos.WorkProposal work = extraction.workItems().getFirst();
+        AiQuoteDtos.LineProposal original = work.proposedLines().getFirst();
+        AiQuoteDtos.LineProposal invalid = new AiQuoteDtos.LineProposal(
+                original.lineRef(), original.catalogItemId(),
+                new AiQuoteDtos.PlanProposal(
+                        List.of(
+                                new AiQuoteDtos.InputProposal(
+                                        "count", new BigDecimal("20"), "db",
+                                        "CUSTOMER_EMAIL", "20 konnektor"),
+                                new AiQuoteDtos.InputProposal(
+                                        "additionalCount", null, "db", "AI_ASSUMPTION", null)),
+                        List.of(),
+                        "missing-output",
+                        List.of()),
+                null, null, "Darabszám alapján.", List.of());
+        AiQuoteDtos.WorkProposal invalidWork = new AiQuoteDtos.WorkProposal(
+                work.workRef(), work.description(), work.explicitlyRequested(), work.source(),
+                work.sourceEvidence(), work.requestedQuantity(), work.requestedUnit(),
+                work.settlementMode(), work.settlementEvidence(), work.explanation(),
+                List.of(invalid), work.missingParameters(), work.assumptions());
+        return new AiQuoteDtos.StructuredExtraction(
+                extraction.clientName(), List.of(invalidWork), List.of(), List.of());
     }
 
     private AiQuoteDtos.StructuredExtraction twoUnmappedSameNameWorks() {

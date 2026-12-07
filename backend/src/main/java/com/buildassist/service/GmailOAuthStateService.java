@@ -29,7 +29,7 @@ public class GmailOAuthStateService {
 
     public String issue(Long userId) {
         if (userId == null || userId <= 0) {
-            throw new IllegalArgumentException("Invalid Gmail OAuth user");
+            throw new IllegalArgumentException("Érvénytelen Gmail-felhasználó.");
         }
         byte[] nonce = new byte[24];
         secureRandom.nextBytes(nonce);
@@ -42,32 +42,32 @@ public class GmailOAuthStateService {
 
     public Long verify(String state) {
         if (state == null || state.length() > 1024) {
-            throw new IllegalArgumentException("Invalid Gmail OAuth state");
+            throw new IllegalArgumentException("Érvénytelen Gmail-hitelesítési állapot.");
         }
         String[] parts = state.split("\\.", -1);
         if (parts.length != 2 || !MessageDigest.isEqual(
                 sign(parts[0]).getBytes(StandardCharsets.US_ASCII),
                 parts[1].getBytes(StandardCharsets.US_ASCII))) {
-            throw new IllegalArgumentException("Invalid Gmail OAuth state");
+            throw new IllegalArgumentException("Érvénytelen Gmail-hitelesítési állapot.");
         }
         try {
             String payload = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
             String[] fields = payload.split("\\.", -1);
             if (fields.length != 4 || !"v1".equals(fields[0]) || fields[3].isBlank()) {
-                throw new IllegalArgumentException("Invalid Gmail OAuth state");
+                throw new IllegalArgumentException("Érvénytelen Gmail-hitelesítési állapot.");
             }
             long userId = Long.parseLong(fields[1]);
             Instant issuedAt = Instant.ofEpochSecond(Long.parseLong(fields[2]));
             Instant now = clock.instant();
             if (userId <= 0 || issuedAt.isAfter(now.plusSeconds(60))
                     || issuedAt.plus(STATE_TTL).isBefore(now)) {
-                throw new IllegalArgumentException("Expired Gmail OAuth state");
+                throw new IllegalArgumentException("A Gmail-hitelesítési kérés lejárt. Indítsd újra a csatlakoztatást.");
             }
             return userId;
         } catch (IllegalArgumentException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new IllegalArgumentException("Invalid Gmail OAuth state");
+            throw new IllegalArgumentException("Érvénytelen Gmail-hitelesítési állapot.");
         }
     }
 

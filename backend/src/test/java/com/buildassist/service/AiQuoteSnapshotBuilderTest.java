@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,8 +40,9 @@ class AiQuoteSnapshotBuilderTest {
         AiQuoteSnapshotBuilder.BuildResult result = builder.build(
                 extraction(proposal), List.of(), "Please quote a roof repair.", null);
 
-        String expectedWarning = "Nem találtam meg a hivatkozott részt az emailben vagy a kiegészítésben. "
-                + "Ellenőrizd, hogy ez a munka valóban része-e az ajánlatnak.";
+        String expectedWarning = "A(z) „Roof repair” munkánál a megadott hivatkozás "
+                + "(„The roof repairs were requested”) nem található az e-mailben vagy a kiegészítésben. "
+                + "Ellenőrizd, hogy az ügyfél valóban kérte-e ezt a munkát.";
         assertTrue(result.reviewWarnings().contains(expectedWarning));
         assertEquals(InputSource.AI_ASSUMPTION, result.snapshot().workItems().getFirst().source());
         assertNull(result.snapshot().workItems().getFirst().sourceEvidence());
@@ -67,6 +69,171 @@ class AiQuoteSnapshotBuilderTest {
         assertEquals(CalculationStatus.VALID,
                 result.snapshot().lineItems().getFirst().calculationResult().status());
         assertTrue(result.reviewWarnings().isEmpty());
+    }
+
+    @Test
+    void repairsAnInvalidAiOutputReferenceWhenThePlanHasOneTerminalStep() {
+        String email = "18 m² fal festése.";
+        CatalogItem catalogItem = item(91L, "Falfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "wall-line", 91L,
+                List.of(input("area", "18", "m2", "CUSTOMER_EMAIL", email)),
+                List.of(step("direct", "DIRECT", List.of("area"), "m2")),
+                "missing-result", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "wall", "Fal festése", email, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot quoteLine = result.snapshot().lineItems().getFirst();
+        assertEquals("direct", quoteLine.calculationPlan().outputReference());
+        assertEquals(CalculationStatus.VALID, quoteLine.calculationResult().status());
+        assertEquals(new BigDecimal("18"), quoteLine.customerChargeQuantity().value());
+    }
+
+    @Test
+    void acceptsTheSameRoomAreaAsAStandardFlatCeilingInferenceWithoutClarification() {
+        String email = "A szoba alapterülete 18 m². A szoba mennyezetét kell festeni.";
+        String areaEvidence = "A szoba alapterülete 18 m²";
+        CatalogItem catalogItem = item(94L, "Mennyezetfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "ceiling-line", 94L,
+                List.of(
+                        input("area", "18", "m2", "CUSTOMER_EMAIL", areaEvidence),
+                        input("ceilingArea", "18", "m2", "AI_INFERENCE", null)),
+                List.of(step("ceiling", "DIRECT", List.of("ceilingArea"), "m2")),
+                "ceiling", null, null);
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                "ceiling", "A szoba mennyezetének festése", true,
+                "CUSTOMER_EMAIL", areaEvidence, null, null, "MATERIAL_AND_LABOR",
+                null, "Sík mennyezet festése.", List.of(line),
+                List.of(new AiQuoteDtos.MissingParameter(
+                        "ceilingArea", "m2", "A mennyezet területe nincs megadva.")),
+                List.of(), List.of());
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot quoteLine = result.snapshot().lineItems().getFirst();
+        CalculationInput inferredArea = quoteLine.calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("ceilingArea"))
+                .findFirst().orElseThrow();
+        assertEquals(InputSource.AI_INFERENCE, inferredArea.source());
+        assertTrue(inferredArea.approved());
+        assertEquals(CalculationStatus.VALID, quoteLine.calculationResult().status());
+        assertEquals(CalculationStatus.VALID, result.calculationStatus());
+        assertTrue(quoteLine.explanation().contains("sík mennyezetet feltételezve"));
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+
+        DraftQuoteSnapshotCodec codec = new DraftQuoteSnapshotCodec(objectMapper);
+        assertDoesNotThrow(() -> codec.encode(codec.seal(result.snapshot())));
+    }
+
+    @Test
+    void keepsAStandardInferenceUnderReviewWhenItsValueDoesNotMatchTheCustomerArea() {
+        String email = "A szoba alapterülete 18 m². A szoba mennyezetét kell festeni.";
+        String areaEvidence = "A szoba alapterülete 18 m²";
+        CatalogItem catalogItem = item(95L, "Mennyezetfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "ceiling-line", 95L,
+                List.of(
+                        input("area", "18", "m2", "CUSTOMER_EMAIL", areaEvidence),
+                        input("ceilingArea", "20", "m2", "AI_INFERENCE", null)),
+                List.of(step("ceiling", "DIRECT", List.of("ceilingArea"), "m2")),
+                "ceiling", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "ceiling", "A szoba mennyezetének festése", areaEvidence, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        CalculationInput inferredArea = result.snapshot().lineItems().getFirst()
+                .calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("ceilingArea"))
+                .findFirst().orElseThrow();
+        assertEquals(InputSource.AI_ASSUMPTION, inferredArea.source());
+        assertFalse(inferredArea.approved());
+        assertFalse(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+    }
+
+    @Test
+    void asksForReviewWhenTheCeilingIsNotFlat() {
+        String email = "A szoba alapterülete 18 m², a mennyezet ferde.";
+        String areaEvidence = "A szoba alapterülete 18 m²";
+        CatalogItem catalogItem = item(96L, "Mennyezetfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "ceiling-line", 96L,
+                List.of(
+                        input("area", "18", "m2", "CUSTOMER_EMAIL", areaEvidence),
+                        input("ceilingArea", "18", "m2", "AI_INFERENCE", null)),
+                List.of(step("ceiling", "DIRECT", List.of("ceilingArea"), "m2")),
+                "ceiling", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "ceiling", "A szoba mennyezetének festése", areaEvidence, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        CalculationInput inferredArea = result.snapshot().lineItems().getFirst()
+                .calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("ceilingArea"))
+                .findFirst().orElseThrow();
+        assertEquals(InputSource.AI_ASSUMPTION, inferredArea.source());
+        assertFalse(inferredArea.approved());
+        assertFalse(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+    }
+
+    @Test
+    void skipsClarificationWhenAiUsesAnUnsupportedInputUnit() {
+        CatalogItem catalogItem = item(91L, "Falfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "paint-line", 91L,
+                List.of(input("area", null, "sqm", "AI_ASSUMPTION", null)),
+                List.of(step("direct", "DIRECT", List.of("area"), "m2")),
+                "direct", null, null);
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                "paint", "Fal festése", true, "CUSTOMER_EMAIL", "Fal festése",
+                null, null, "MATERIAL_AND_LABOR", null, "Fal festése",
+                List.of(line), List.of(), List.of(),
+                List.of(new AiQuoteDtos.ClarificationQuestionProposal(
+                        "paint-line", "area", "Mekkora a festendő terület?")));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), "Fal festése", null);
+
+        assertTrue(result.reviewWarnings().stream()
+                .anyMatch(warning -> warning.contains("mértékegysége nem támogatott")));
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+        assertEquals(CalculationStatus.INVALID,
+                result.snapshot().lineItems().getFirst().calculationResult().status());
+        DraftQuoteSnapshotCodec codec = new DraftQuoteSnapshotCodec(objectMapper);
+        assertDoesNotThrow(() -> codec.encode(codec.seal(result.snapshot())));
+    }
+
+    @Test
+    void ignoresUnlinkedAiClarificationWithoutShowingAnInternalWarning() {
+        CatalogItem catalogItem = item(92L, "Falfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = directLine(
+                "paint-line", 92L, "area", "18", "m2", "18 m²", "m2");
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                "paint", "Fal festése", true, "CUSTOMER_EMAIL", "18 m²",
+                new BigDecimal("18"), "m2", "MATERIAL_AND_LABOR", null, "Fal festése",
+                List.of(line), List.of(), List.of(),
+                List.of(new AiQuoteDtos.ClarificationQuestionProposal(
+                        "paint-line", "coverageRate", "Milyen fedőképességgel számoljunk?")));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), "18 m² fal festése", null);
+
+        assertTrue(result.reviewWarnings().isEmpty());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
     }
 
     @Test
@@ -407,6 +574,29 @@ class AiQuoteSnapshotBuilderTest {
         assertEquals(CalculationStatus.INVALID,
                 operationResult.snapshot().lineItems().getFirst().calculationResult().status());
         assertNull(operationResult.snapshot().lineItems().getFirst().netLineTotal());
+    }
+
+    @Test
+    void normalizesLayerCountUnitFromAiToSupportedCountUnit() {
+        CatalogItem layerCount = item(41L, "Festési rétegek", "db", CatalogItemType.LABOR,
+                "1000", null, "500", null);
+        AiQuoteDtos.WorkProposal layerCountWork = work(
+                "layer-count", "Festés két rétegben", "2 réteg", new BigDecimal("2"), "réteg",
+                List.of(line("layer-count-line", 41L,
+                        List.of(input("layers", "2", "réteg", "CUSTOMER_EMAIL", "2 réteg")),
+                        List.of(step("layer-count-result", "DIRECT", List.of("layers"), "réteg")),
+                        "layer-count-result", null, null)));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(layerCountWork), List.of(layerCount), "Festés két rétegben: 2 réteg.", null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot line = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.ESTIMATE, line.calculationResult().status());
+        assertEquals("db", line.calculationPlan().inputs().getFirst().unit());
+        assertEquals("db", line.calculationPlan().steps().getFirst().outputUnit());
+        assertEquals(0, line.calculationResult().quantity().value().compareTo(new BigDecimal("2")));
+        assertFalse(line.calculationResult().issues().stream()
+                .anyMatch(issue -> issue.message().contains("Nem támogatott mértékegység")));
     }
 
     @Test

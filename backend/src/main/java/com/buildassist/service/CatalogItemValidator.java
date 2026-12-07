@@ -24,20 +24,20 @@ public class CatalogItemValidator {
             CatalogCalculationConfig calculationConfig) {
         List<String> errors = new ArrayList<>();
         if (name == null || name.isBlank() || name.length() > 255) {
-            errors.add("A catalog item name is required and must be at most 255 characters.");
+            errors.add("A katalógustétel neve kötelező, és legfeljebb 255 karakter lehet.");
         }
-        validateMoney(netSellingUnitPrice, "Net selling unit price", 10, errors, true);
+        validateMoney(netSellingUnitPrice, "Nettó eladási egységár", 10, errors, true);
         if (unit == null || unit.isBlank() || unit.length() > 50) {
-            errors.add("A catalog unit is required and must be at most 50 characters.");
+            errors.add("A katalógustétel mértékegysége kötelező, és legfeljebb 50 karakter lehet.");
         } else {
             try {
                 QuantityUnit.fromCode(unit);
             } catch (IllegalArgumentException exception) {
-                errors.add("The catalog item unit is not supported.");
+                errors.add("A katalógustétel mértékegysége nem támogatott.");
             }
         }
         if (itemType == null) {
-            errors.add("A catalog item type is required.");
+            errors.add("A katalógustétel típusát meg kell adni.");
         } else {
             validateCosts(itemType, netProcurementUnitCost, estimatedOwnLaborUnitCost, errors);
         }
@@ -52,15 +52,15 @@ public class CatalogItemValidator {
             BigDecimal procurementCost,
             BigDecimal laborCost,
             List<String> errors) {
-        validateMoney(procurementCost, "Net procurement unit cost", 12, errors, false);
-        validateMoney(laborCost, "Estimated own labor unit cost", 12, errors, false);
+        validateMoney(procurementCost, "Nettó beszerzési egységköltség", 12, errors, false);
+        validateMoney(laborCost, "Becsült saját munkadíj-egységköltség", 12, errors, false);
         if ((itemType == CatalogItemType.LABOR || itemType == CatalogItemType.OTHER)
                 && procurementCost != null) {
-            errors.add("This item type cannot have a material procurement cost.");
+            errors.add("Ehhez a tételtípushoz nem adható meg anyag-beszerzési költség.");
         }
         if ((itemType == CatalogItemType.MATERIAL || itemType == CatalogItemType.OTHER)
                 && laborCost != null) {
-            errors.add("This item type cannot have an estimated own labor cost.");
+            errors.add("Ehhez a tételtípushoz nem adható meg becsült saját munkadíj-költség.");
         }
     }
 
@@ -68,12 +68,12 @@ public class CatalogItemValidator {
             BigDecimal value, String field, int maximumPrecision, List<String> errors, boolean required) {
         if (value == null) {
             if (required) {
-                errors.add(field + " is required.");
+                errors.add(field + " megadása kötelező.");
             }
             return;
         }
         if (value.signum() < 0 || value.scale() > 2 || value.precision() > maximumPrecision) {
-            errors.add(field + " must be non-negative and fit its catalog numeric column.");
+            errors.add(field + " nem lehet negatív, és bele kell férnie a katalógusban támogatott számérték-tartományba.");
         }
     }
 }

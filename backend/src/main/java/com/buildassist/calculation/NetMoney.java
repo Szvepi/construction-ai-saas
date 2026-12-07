@@ -9,7 +9,7 @@ public record NetMoney(BigDecimal huf) {
         Objects.requireNonNull(huf, "huf");
         if (huf.signum() < 0 || huf.precision() > 24
                 || huf.abs().compareTo(Quantity.MAX_ABSOLUTE_VALUE) > 0) {
-            throw new IllegalArgumentException("Net HUF amount must be non-negative and within range.");
+            throw new IllegalArgumentException("A nettó forintösszeg nem lehet negatív, és a támogatott tartományon belül kell lennie.");
         }
         huf = huf.setScale(0, RoundingMode.HALF_UP);
     }

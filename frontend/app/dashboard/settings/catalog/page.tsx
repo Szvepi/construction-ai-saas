@@ -849,7 +849,8 @@ export default function CatalogSettingsPage() {
                                                     placeholder="pl. 5"
                                                 />
                                                 <p className="mt-1 text-xs leading-5 text-slate-500">
-                                                    Például vágási veszteségre vagy átfedésre; csak indokolt értéket adj meg.
+                                                    Például vágási veszteségre vagy átfedésre. Csak indokolt értéket adj
+                                                    meg.
                                                 </p>
                                             </div>
                                         </div>

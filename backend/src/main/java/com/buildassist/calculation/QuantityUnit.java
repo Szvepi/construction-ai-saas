@@ -38,6 +38,14 @@ public enum QuantityUnit {
             Map.entry("db", EACH),
             Map.entry("darab", EACH),
             Map.entry("alkalom", EACH),
+            Map.entry("réteg", EACH),
+            Map.entry("reteg", EACH),
+            Map.entry("rétegek", EACH),
+            Map.entry("retegek", EACH),
+            Map.entry("layer", EACH),
+            Map.entry("layers", EACH),
+            Map.entry("coat", EACH),
+            Map.entry("coats", EACH),
             Map.entry("%", PERCENT),
             Map.entry("percent", PERCENT),
             Map.entry("százalék", PERCENT),
@@ -79,11 +87,11 @@ public enum QuantityUnit {
 
     public static QuantityUnit fromCode(String code) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("A quantity unit is required.");
+            throw new IllegalArgumentException("A mértékegység megadása kötelező.");
         }
         QuantityUnit unit = CODES.get(code.trim().toLowerCase(Locale.ROOT));
         if (unit == null) {
-            throw new IllegalArgumentException("Unknown quantity unit: " + code);
+            throw new IllegalArgumentException("Nem támogatott mértékegység: " + code);
         }
         return unit;
     }
@@ -104,7 +112,7 @@ public enum QuantityUnit {
         if (dimension.equals(SQUARE_METER_PER_LITER.dimension)) return SQUARE_METER_PER_LITER;
         if (dimension.equals(KILOGRAM.dimension)) return KILOGRAM;
         if (dimension.equals(HOUR.dimension)) return HOUR;
-        throw new IllegalArgumentException("The resulting unit dimension is not supported.");
+        throw new IllegalArgumentException("A számítás eredményének mértékegysége nem támogatott.");
     }
 
     enum Semantic {
