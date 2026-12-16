@@ -15,11 +15,21 @@ public final class AiQuoteDtos {
             @JsonProperty("client_name") String clientName,
             @JsonProperty("work_items") List<WorkProposal> workItems,
             @JsonProperty("unmapped_requests") List<UnmappedRequest> unmappedRequests,
-            @JsonProperty("review_warnings") List<String> reviewWarnings) {
+            @JsonProperty("review_warnings") List<String> reviewWarnings,
+            @JsonProperty("is_construction_quote_request") boolean constructionQuoteRequest,
+            @JsonProperty("message") String message) {
         public StructuredExtraction {
             workItems = workItems == null ? List.of() : List.copyOf(workItems);
             unmappedRequests = unmappedRequests == null ? List.of() : List.copyOf(unmappedRequests);
             reviewWarnings = reviewWarnings == null ? List.of() : List.copyOf(reviewWarnings);
+        }
+
+        public StructuredExtraction(
+                String clientName,
+                List<WorkProposal> workItems,
+                List<UnmappedRequest> unmappedRequests,
+                List<String> reviewWarnings) {
+            this(clientName, workItems, unmappedRequests, reviewWarnings, true, null);
         }
     }
 

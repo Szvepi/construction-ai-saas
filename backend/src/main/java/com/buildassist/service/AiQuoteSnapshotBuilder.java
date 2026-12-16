@@ -170,10 +170,6 @@ public final class AiQuoteSnapshotBuilder {
             SourceResolution source = resolveSource(
                     proposal.source(), proposal.sourceEvidence(), emailBody, additionalNotes);
             String request = requireDescription(proposal.request());
-            List<String> workWarnings = new ArrayList<>();
-            if (source.issue() != null) {
-                workWarnings.add(sourceEvidenceWarning(request, proposal.sourceEvidence()));
-            }
             workBuilds.add(new WorkBuild(
                     idGenerator.newWorkId(),
                     request,
@@ -187,7 +183,7 @@ public final class AiQuoteSnapshotBuilder {
                     false,
                     List.of(),
                     List.of(),
-                    workWarnings));
+                    List.of()));
         }
 
         return calculateAndBuild(workBuilds, warnings);
@@ -214,11 +210,7 @@ public final class AiQuoteSnapshotBuilder {
             CalculationInput input = line.snapshot().calculationPlan().inputs().stream()
                     .filter(candidate -> question.parameterId().equals(candidate.id()))
                     .findFirst().orElse(null);
-            if (input == null || (input.value() != null
-                    && input.source() != InputSource.AI_ASSUMPTION)) {
-                if (input != null && input.source() == InputSource.AI_INFERENCE) {
-                    continue;
-                }
+            if (input == null || input.value() != null) {
                 log.warn("Ignored AI clarification proposal that does not reference a missing calculation input.");
                 continue;
             }
@@ -263,9 +255,7 @@ public final class AiQuoteSnapshotBuilder {
                         && (configuredRequired || input.source() == InputSource.AI_ASSUMPTION
                         || proposal.missingParameters().stream().filter(Objects::nonNull)
                         .anyMatch(missing -> Objects.equals(input.id(), missing.id())));
-                boolean unapprovedEstimate = input.source() == InputSource.AI_ASSUMPTION
-                        && input.value() != null && !input.approved();
-                if (!missingRequired && !unapprovedEstimate) {
+                if (!missingRequired) {
                     continue;
                 }
                 String target = clarificationTarget(input.id(), input.unit());
@@ -425,12 +415,8 @@ public final class AiQuoteSnapshotBuilder {
         reviewReasons.addAll(work.reviewReasons);
         if (catalogItem.getItemType() == CatalogItemType.LABOR
                 && dependsOnMultipleCoats(proposal.calculationPlan())) {
-            reviewReasons.add("A munkadíj kalkulációja rétegszámtól függ; az egységár rétegenkénti "
-                    + "elszámolási alapja nincs a katalógusban konfigurálva.");
+            reviewReasons.add("A munkadíj rétegszámmal szorzott mennyiségét ellenőrizd a sorban.");
         }
-        assumptions.forEach(assumption ->
-                reviewReasons.add("AI-javaslat, kivitelezői ellenőrzés szükséges: " + assumption));
-
         boolean chargeable = components.stream().noneMatch(component ->
                 component == ChargeComponent.MATERIAL
                         && work.settlementMode != SettlementMode.MATERIAL_AND_LABOR);
@@ -446,7 +432,7 @@ public final class AiQuoteSnapshotBuilder {
         }
 
         PlanPreparation prepared = preparePlan(
-                proposal.calculationPlan(), config, workMissingParameters, work.description,
+                proposal.calculationPlan(), config, workMissingParameters,
                 emailBody, additionalNotes, reviewReasons);
         CalculationPlan plan = prepared.plan();
         CalculationResult calculation = prepared.result();
@@ -662,7 +648,6 @@ public final class AiQuoteSnapshotBuilder {
             AiQuoteDtos.PlanProposal proposal,
             CatalogCalculationConfig config,
             List<AiQuoteDtos.MissingParameter> workMissingParameters,
-            String workDescription,
             String emailBody,
             String additionalNotes,
             List<String> externalReviewReasons) {
@@ -726,10 +711,8 @@ public final class AiQuoteSnapshotBuilder {
                 if (input.value() != null && !verifiedNumericEvidence(
                         claimedSource, input.evidence(), input.value(), inputUnit,
                         emailBody, additionalNotes)) {
-                    invalidClaim = true;
                     inputs.add(new CalculationInput(input.id(), null, inputUnit,
                             InputSource.AI_ASSUMPTION, false, null));
-                    reviewReasons.add("A bemenet ügyfélszövegbeli forrása vagy számszerű bizonyítéka nem igazolható.");
                     continue;
                 }
                 inputs.add(new CalculationInput(input.id(), input.value(), inputUnit,
@@ -742,16 +725,13 @@ public final class AiQuoteSnapshotBuilder {
                 continue;
             }
             if (claimedSource == InputSource.AI_INFERENCE) {
-                if (supportsStandardInference(input, proposal.inputs(),
-                        workDescription, emailBody, additionalNotes)) {
+                if (supportsStandardInference(input, proposal.inputs(), emailBody, additionalNotes)) {
                     inputs.add(new CalculationInput(
                             input.id(), input.value(), inputUnit, InputSource.AI_INFERENCE,
-                            true, StandardCalculationInference.CEILING_AREA_FROM_ROOM_AREA));
+                            true, StandardCalculationInference.CUSTOMER_VALUE_MATCH));
                 } else {
                     inputs.add(new CalculationInput(
                             input.id(), input.value(), inputUnit, InputSource.AI_ASSUMPTION, false, null));
-                    reviewReasons.add("Az AI-következtetés nem igazolható szokásos geometriai feltételezéssel; "
-                            + "az értéket szakembernek kell ellenőriznie.");
                 }
                 continue;
             }
@@ -786,9 +766,7 @@ public final class AiQuoteSnapshotBuilder {
             CalculationInput suppliedInput = inputs.stream()
                     .filter(input -> missing.id().equals(input.id()))
                     .findFirst().orElse(null);
-            if (suppliedInput != null && suppliedInput.value() != null
-                    && suppliedInput.approved()
-                    && suppliedInput.source() != InputSource.AI_ASSUMPTION) {
+            if (suppliedInput != null && suppliedInput.value() != null) {
                 continue;
             }
             if (inputIds.add(missing.id())) {
@@ -837,7 +815,8 @@ public final class AiQuoteSnapshotBuilder {
 
         validateParameterValues(inputs, config, reviewReasons);
         CalculationPlan plan = planValidator.normalizeUnambiguousOutputReference(
-                new CalculationPlan(inputs, steps, proposal.outputReference(), reviewReasons));
+                new CalculationPlan(inputs, steps, proposal.outputReference(),
+                        boundedStrings(reviewReasons, 32)));
         if (invalidClaim || invalidOperation) {
             return new PlanPreparation(plan, invalidResult(
                     invalidClaim ? "UNVERIFIED_PROVENANCE" : "OPERATION_NOT_ALLOWED",
@@ -849,35 +828,26 @@ public final class AiQuoteSnapshotBuilder {
     private boolean supportsStandardInference(
             AiQuoteDtos.InputProposal inferred,
             List<AiQuoteDtos.InputProposal> proposedInputs,
-            String workDescription,
             String emailBody,
             String additionalNotes) {
-        if (inferred == null || inferred.value() == null
-                || !"ceilingarea".equals(normalizeParameterId(inferred.id()))) {
+        if (inferred == null || inferred.value() == null) {
             return false;
         }
-        String context = normalizeHungarian(String.join(" ",
-                Objects.toString(workDescription, ""),
-                Objects.toString(emailBody, ""),
-                Objects.toString(additionalNotes, "")));
-        if (List.of("szoba", "helyiseg", "room").stream().noneMatch(context::contains)
-                || List.of("ferde", "boltiv", "galeria", "dupla belmagassag",
+        String context = normalizeHungarian(Objects.toString(emailBody, "") + " "
+                + Objects.toString(additionalNotes, ""));
+        if (List.of("ferde", "boltiv", "galeria", "dupla belmagassag",
                         "tetoter", "nyitott ter", "kupola", "lepcsohaz", "szinteltolas")
                 .stream().anyMatch(context::contains)) {
             return false;
         }
-        Quantity inferredArea;
+        Quantity inferredValue;
         try {
-            inferredArea = new Quantity(
-                    inferred.value(), QuantityUnit.fromCode(inferred.unit()))
-                    .convertTo(QuantityUnit.SQUARE_METER);
+            inferredValue = new Quantity(inferred.value(), QuantityUnit.fromCode(inferred.unit()));
         } catch (IllegalArgumentException exception) {
             return false;
         }
         return proposedInputs.stream()
                 .filter(Objects::nonNull)
-                .filter(input -> List.of("area", "floorarea", "roomarea")
-                        .contains(normalizeParameterId(input.id())))
                 .filter(input -> {
                     InputSource source = parseSource(input.source());
                     return source == InputSource.CUSTOMER_EMAIL
@@ -888,10 +858,10 @@ public final class AiQuoteSnapshotBuilder {
                         emailBody, additionalNotes))
                 .anyMatch(input -> {
                     try {
-                        Quantity roomArea = new Quantity(
+                        Quantity customerValue = new Quantity(
                                 input.value(), QuantityUnit.fromCode(input.unit()))
-                                .convertTo(QuantityUnit.SQUARE_METER);
-                        return roomArea.value().compareTo(inferredArea.value()) == 0;
+                                .convertTo(inferredValue.unit());
+                        return customerValue.value().compareTo(inferredValue.value()) == 0;
                     } catch (IllegalArgumentException exception) {
                         return false;
                     }
@@ -899,19 +869,38 @@ public final class AiQuoteSnapshotBuilder {
     }
 
     private String lineExplanation(AiQuoteDtos.LineProposal proposal, CalculationPlan plan) {
-        String explanation = safeText(proposal.explanation());
-        boolean usedStandardInference = plan != null && plan.inputs().stream()
-                .anyMatch(input -> input.source() == InputSource.AI_INFERENCE);
-        if (!usedStandardInference) {
-            return explanation;
-        }
-        String inferenceNote = "A mennyezet területét a megadott szobaterületből következtettem, "
-                + "sík mennyezetet feltételezve.";
-        return safeText(explanation == null ? inferenceNote : explanation + " " + inferenceNote);
+        return safeText(proposal.explanation());
     }
 
-    private String normalizeParameterId(String id) {
-        return id == null ? "" : id.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+    private boolean dependsOnMultipleCoats(AiQuoteDtos.PlanProposal plan) {
+        if (plan == null) {
+            return false;
+        }
+        Map<String, Set<String>> sourceInputs = new HashMap<>();
+        Set<String> layerInputIds = new HashSet<>();
+        for (AiQuoteDtos.InputProposal input : plan.inputs()) {
+            if (input == null || input.id() == null) {
+                continue;
+            }
+            sourceInputs.put(input.id(), Set.of(input.id()));
+            String name = normalizeHungarian(input.id());
+            if ((name.contains("layer") || name.contains("coat") || name.contains("reteg"))
+                    && input.value() != null && input.value().compareTo(BigDecimal.ONE) > 0) {
+                layerInputIds.add(input.id());
+            }
+        }
+        for (AiQuoteDtos.StepProposal step : plan.steps()) {
+            if (step == null || step.id() == null || step.operands() == null) {
+                continue;
+            }
+            Set<String> dependencies = new HashSet<>();
+            for (String operand : step.operands()) {
+                dependencies.addAll(sourceInputs.getOrDefault(operand, Set.of()));
+            }
+            sourceInputs.put(step.id(), Set.copyOf(dependencies));
+        }
+        Set<String> outputInputs = sourceInputs.getOrDefault(plan.outputReference(), Set.of());
+        return layerInputIds.stream().anyMatch(outputInputs::contains);
     }
 
     private void validateParameterValues(
@@ -955,37 +944,6 @@ public final class AiQuoteSnapshotBuilder {
                 stepId, CalculationOperation.PERCENT_ADJUSTMENT,
                 List.of(plan.outputReference(), inputId), outputUnit, null, null));
         return new CalculationPlan(inputs, steps, plan.outputReference(), plan.reviewReasons());
-    }
-
-    private boolean dependsOnMultipleCoats(AiQuoteDtos.PlanProposal plan) {
-        if (plan == null) {
-            return false;
-        }
-        Map<String, Set<String>> sourceInputs = new HashMap<>();
-        Set<String> layerInputIds = new HashSet<>();
-        for (AiQuoteDtos.InputProposal input : plan.inputs()) {
-            if (input == null || input.id() == null) {
-                continue;
-            }
-            sourceInputs.put(input.id(), Set.of(input.id()));
-            String name = normalizeHungarian(input.id());
-            if ((name.contains("layer") || name.contains("coat") || name.contains("reteg"))
-                    && input.value() != null && input.value().compareTo(BigDecimal.ONE) > 0) {
-                layerInputIds.add(input.id());
-            }
-        }
-        for (AiQuoteDtos.StepProposal step : plan.steps()) {
-            if (step == null || step.id() == null || step.operands() == null) {
-                continue;
-            }
-            Set<String> dependencies = new HashSet<>();
-            for (String operand : step.operands()) {
-                dependencies.addAll(sourceInputs.getOrDefault(operand, Set.of()));
-            }
-            sourceInputs.put(step.id(), Set.copyOf(dependencies));
-        }
-        Set<String> outputInputs = sourceInputs.getOrDefault(plan.outputReference(), Set.of());
-        return layerInputIds.stream().anyMatch(outputInputs::contains);
     }
 
     private Quantity materialAllowanceFromTrace(
@@ -1034,13 +992,7 @@ public final class AiQuoteSnapshotBuilder {
         String description = requireDescription(proposal.description());
         SourceResolution source = resolveSource(
                 proposal.source(), proposal.sourceEvidence(), emailBody, additionalNotes);
-        String sourceWarning = source.issue() == null ? null
-                : sourceEvidenceWarning(description, proposal.sourceEvidence());
         List<String> workReviewReasons = new ArrayList<>();
-        if (sourceWarning != null) {
-            workReviewReasons.add(sourceWarning);
-            warnings.add(sourceWarning);
-        }
 
         boolean explicitlyRequested = Boolean.TRUE.equals(proposal.explicitlyRequested());
         if (!explicitlyRequested) {
@@ -1068,15 +1020,12 @@ public final class AiQuoteSnapshotBuilder {
                         requestedUnit, emailBody, additionalNotes)) {
                     requestedQuantity = candidate;
                 } else if (source.source() != InputSource.AI_ASSUMPTION) {
-                    workReviewReasons.add("A kért mennyiség ügyfélszövegbeli forrása nem igazolható.");
-                    warnings.add("Egy Mira által megadott munkamennyiség forrása nem igazolható; "
-                            + "az adatot nem tekintjük ügyfél által közölt mennyiségnek.");
+                    requestedQuantity = null;
                 } else {
-                    workReviewReasons.add("A kért mennyiség AI-feltételezés, ezért nem használható tényként.");
+                    requestedQuantity = null;
                 }
             } catch (IllegalArgumentException exception) {
-                workReviewReasons.add("A felismert munkamennyiség egysége vagy értéke érvénytelen.");
-                warnings.add("Egy felismert munkamennyiség egysége vagy értéke érvénytelen.");
+                requestedQuantity = null;
             }
         }
 
@@ -1092,9 +1041,6 @@ public final class AiQuoteSnapshotBuilder {
                 .map(this::formatMissingParameter)
                 .filter(Objects::nonNull)
                 .toList();
-        assumptions.forEach(assumption ->
-                workReviewReasons.add("AI-feltételezés ellenőrzendő: " + assumption));
-
         return new WorkBuild(idGenerator.newWorkId(), description, source.source(), requestedQuantity,
                 requestedUnit, settlement.mode(), null,
                 source.evidence(), safeText(proposal.explanation()), explicitlyRequested,
@@ -1175,18 +1121,6 @@ public final class AiQuoteSnapshotBuilder {
         }
         return new SourceResolution(InputSource.AI_ASSUMPTION, null,
                 "Az AI nem állíthat katalógus, kivitelezői vagy felhasználói forrásból származó adatot.");
-    }
-
-    private String sourceEvidenceWarning(String workDescription, String claimedEvidence) {
-        String evidence = safeText(claimedEvidence);
-        if (evidence != null && evidence.length() > 240) {
-            evidence = evidence.substring(0, 237) + "...";
-        }
-        String reference = evidence == null
-                ? "nem található hozzá ellenőrizhető szövegrész"
-                : "a megadott hivatkozás („" + evidence + "”) nem található";
-        return "A(z) „" + workDescription + "” munkánál " + reference
-                + " az e-mailben vagy a kiegészítésben. Ellenőrizd, hogy az ügyfél valóban kérte-e ezt a munkát.";
     }
 
     private SettlementResolution resolveSettlement(
@@ -1437,9 +1371,10 @@ public final class AiQuoteSnapshotBuilder {
         }
         return values.stream()
                 .filter(value -> value != null && !value.isBlank())
-                .limit(limit)
                 .map(this::safeText)
                 .filter(Objects::nonNull)
+                .distinct()
+                .limit(limit)
                 .toList();
     }
 

@@ -33,17 +33,14 @@ class AiQuoteSnapshotBuilderTest {
     }
 
     @Test
-    void explainsInPlainLanguageWhenCustomerSourceEvidenceCannotBeVerified() {
+    void treatsUnverifiedWorkEvidenceAsAnEstimateWithoutASeparateWarning() {
         AiQuoteDtos.WorkProposal proposal = work(
                 "roof", "Roof repair", "The roof repairs were requested", null, null, List.of());
 
         AiQuoteSnapshotBuilder.BuildResult result = builder.build(
                 extraction(proposal), List.of(), "Please quote a roof repair.", null);
 
-        String expectedWarning = "A(z) „Roof repair” munkánál a megadott hivatkozás "
-                + "(„The roof repairs were requested”) nem található az e-mailben vagy a kiegészítésben. "
-                + "Ellenőrizd, hogy az ügyfél valóban kérte-e ezt a munkát.";
-        assertTrue(result.reviewWarnings().contains(expectedWarning));
+        assertTrue(result.reviewWarnings().isEmpty());
         assertEquals(InputSource.AI_ASSUMPTION, result.snapshot().workItems().getFirst().source());
         assertNull(result.snapshot().workItems().getFirst().sourceEvidence());
     }
@@ -125,7 +122,6 @@ class AiQuoteSnapshotBuilderTest {
         assertTrue(inferredArea.approved());
         assertEquals(CalculationStatus.VALID, quoteLine.calculationResult().status());
         assertEquals(CalculationStatus.VALID, result.calculationStatus());
-        assertTrue(quoteLine.explanation().contains("sík mennyezetet feltételezve"));
         assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
 
         DraftQuoteSnapshotCodec codec = new DraftQuoteSnapshotCodec(objectMapper);
@@ -157,7 +153,7 @@ class AiQuoteSnapshotBuilderTest {
                 .findFirst().orElseThrow();
         assertEquals(InputSource.AI_ASSUMPTION, inferredArea.source());
         assertFalse(inferredArea.approved());
-        assertFalse(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
     }
 
     @Test
@@ -185,7 +181,65 @@ class AiQuoteSnapshotBuilderTest {
                 .findFirst().orElseThrow();
         assertEquals(InputSource.AI_ASSUMPTION, inferredArea.source());
         assertFalse(inferredArea.approved());
-        assertFalse(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+    }
+
+    @Test
+    void acceptsEvidenceSupportedInferenceForANonPaintingTrade() {
+        String email = "A burkolandó felület 18 m².";
+        CatalogItem catalogItem = item(97L, "Burkolás", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "tile-line", 97L,
+                List.of(
+                        input("area", "18", "m2", "CUSTOMER_EMAIL", email),
+                        input("workArea", "18", "m2", "AI_INFERENCE", null)),
+                List.of(step("quantity", "DIRECT", List.of("workArea"), "m2")),
+                "quantity", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "tile", "Burkolás", email, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        CalculationInput inferred = result.snapshot().lineItems().getFirst()
+                .calculationPlan().inputs().stream()
+                .filter(input -> input.id().equals("workArea"))
+                .findFirst().orElseThrow();
+        assertEquals(InputSource.AI_INFERENCE, inferred.source());
+        assertEquals(CalculationStatus.VALID,
+                result.snapshot().lineItems().getFirst().calculationResult().status());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+    }
+
+    @Test
+    void doesNotAskForAnEstimateThatAlreadyHasAQuantity() {
+        String email = "75 m² lakás tisztasági festése.";
+        CatalogItem catalogItem = item(98L, "Festés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.LineProposal line = line(
+                "painting-line", 98L,
+                List.of(input("workArea", "120", "m2", "AI_ASSUMPTION", null)),
+                List.of(step("quantity", "DIRECT", List.of("workArea"), "m2")),
+                "quantity", null, null);
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                "painting", "Lakás festése", true, "CUSTOMER_EMAIL", email,
+                null, null, "MATERIAL_AND_LABOR", null, null,
+                List.of(line),
+                List.of(new AiQuoteDtos.MissingParameter(
+                        "workArea", "m2", "A festendő felületet pontosítani kell.")),
+                List.of(),
+                List.of(new AiQuoteDtos.ClarificationQuestionProposal(
+                        "painting-line", "workArea", "Mekkora a festendő felület?")));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot quoteLine = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.ESTIMATE, quoteLine.calculationResult().status());
+        assertEquals(0, quoteLine.customerChargeQuantity().value().compareTo(new BigDecimal("120")));
+        assertTrue(quoteLine.calculationPlan().reviewReasons().isEmpty());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
     }
 
     @Test
@@ -672,7 +726,7 @@ class AiQuoteSnapshotBuilderTest {
                         "area", "45", "m2", "100 m²", "m2")));
         AiQuoteSnapshotBuilder.BuildResult falseResult = builder.build(
                 extraction(falseCitation), List.of(gravel), email, null);
-        assertEquals(CalculationStatus.INVALID,
+        assertEquals(CalculationStatus.NEEDS_INPUT,
                 falseResult.snapshot().lineItems().getFirst().calculationResult().status());
         assertNull(falseResult.snapshot().lineItems().getFirst().netLineTotal());
 

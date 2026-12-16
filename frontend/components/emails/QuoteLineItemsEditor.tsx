@@ -1,5 +1,6 @@
 import {useState} from "react";
 import type {CatalogItemType, DraftLineItem, DraftQuoteSnapshot} from "@/lib/types";
+import {Button} from "@/components/ui/Button";
 import {InfoIcon} from "@/components/ui/InfoIcon";
 
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
     onUpdatePriceReason: (index: number, value: string) => void;
     onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
     onApproveAssumptions: (lineIndex: number, approved: boolean) => void;
+    onApproveAllAssumptions: () => void;
     onRejectAssumption: (lineIndex: number, parameterIndex: number) => void;
     onAddManualLine: (input: {
         name: string; quantity: number; unit: string; netUnitPrice: number;
@@ -78,6 +80,7 @@ export function QuoteLineItemsEditor({
                                          onUpdatePriceReason,
                                          onUpdateParameter,
                                          onApproveAssumptions,
+                                         onApproveAllAssumptions,
                                          onRejectAssumption,
                                          onAddManualLine,
                                          onUpdateManualLine,
@@ -101,6 +104,19 @@ export function QuoteLineItemsEditor({
             <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ajánlat részletei</p>
                 <h2 className="mt-1 text-lg font-semibold text-slate-900">Munkák és ajánlati sorok</h2>
+                {lineItems.some((item) => item.calculationParameters?.some((parameter) =>
+                    parameter.source === "AI_ASSUMPTION" && parameter.value !== null
+                    && !parameter.approved && !parameter.rejected)) && (
+                    <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={onApproveAllAssumptions}
+                        className="mt-3"
+                    >
+                        Becslések elfogadása
+                    </Button>
+                )}
                 <div
                     className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700 sm:px-4">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
@@ -164,7 +180,7 @@ export function QuoteLineItemsEditor({
                                                 : "bg-amber-50 text-amber-900"
                                     }`}>
                                         {status === "VALID" ? "Számítás rendben"
-                                            : status === "ESTIMATE" ? "Előzetes becslés"
+                                            : status === "ESTIMATE" ? "Becslés – átnézendő"
                                             : status === "INVALID" ? "Érvénytelen számítás"
                                                 : status === "NEEDS_INPUT" ? "Adat szükséges"
                                                     : status === "NEEDS_REVIEW" ? "Ellenőrzés szükséges"
@@ -184,7 +200,7 @@ export function QuoteLineItemsEditor({
                                         {line.explanation}
                                     </p>
                                 ) : null}
-                                {line?.calculationResult.issues.map((issue, issueIndex) => (
+                                {line?.calculationResult.issues.slice(0, 1).map((issue, issueIndex) => (
                                     <p key={`${issue.code}-${issueIndex}`}
                                        className="mt-2 text-sm font-medium text-amber-800">{issue.message}</p>
                                 ))}

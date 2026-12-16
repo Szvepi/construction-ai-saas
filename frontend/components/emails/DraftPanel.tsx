@@ -639,6 +639,25 @@ export function DraftPanel({
             : item));
     }
 
+    function approveAllAssumptions() {
+        invalidatePreview();
+        setLineItems((current) => current.map((item) => {
+            const parameters = item.calculationParameters ?? [];
+            const estimates = parameters.filter((parameter) =>
+                parameter.source === "AI_ASSUMPTION" && !parameter.rejected);
+            if (estimates.length === 0 || estimates.some((parameter) => parameter.value === null)) return item;
+            const updatedParameters = parameters.map((parameter) =>
+                parameter.source === "AI_ASSUMPTION" && parameter.value !== null && !parameter.rejected
+                    ? {...parameter, approved: true}
+                    : parameter);
+            return {
+                ...item,
+                assumptionsApproved: true,
+                calculationParameters: updatedParameters,
+            };
+        }));
+    }
+
     async function saveCoverageDecision(
         issueId: string,
         status: CoverageStatus,
@@ -997,6 +1016,7 @@ export function DraftPanel({
                         onUpdatePriceReason={updatePriceOverrideReason}
                         onUpdateParameter={updateCalculationParameter}
                         onApproveAssumptions={approveAssumptions}
+                        onApproveAllAssumptions={approveAllAssumptions}
                         onRejectAssumption={rejectAssumption}
                         onAddManualLine={addManualLine}
                         onUpdateManualLine={updateManualLine}

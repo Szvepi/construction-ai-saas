@@ -110,6 +110,12 @@ public class AiDraftService {
                 ? requiredSnapshot(previousDraft) : null;
         String normalizedNotes = normalizeOptional(additionalNotes);
         var extraction = aiQuoteExtractionService.extract(email, catalogItems, normalizedNotes);
+        if (!extraction.constructionQuoteRequest()) {
+            String message = extraction.message() == null || extraction.message().isBlank()
+                    ? "Ez a szöveg nem építőipari ajánlatkérés."
+                    : extraction.message();
+            throw new IllegalArgumentException(message);
+        }
         AiQuoteSnapshotBuilder.BuildResult build = snapshotBuilder.build(
                 extraction, catalogItems, email.getBodyText(), normalizedNotes);
         DraftQuoteSnapshot snapshot = build.snapshot();

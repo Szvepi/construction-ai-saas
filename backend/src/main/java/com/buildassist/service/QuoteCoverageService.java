@@ -59,7 +59,7 @@ public class QuoteCoverageService {
             if (work.status() == CoverageStatus.MISSING) {
                 unresolved.add(work.name() + " – nincs megfelelő katalógustétel");
             } else if (work.status() == CoverageStatus.NEEDS_REVIEW) {
-                unresolved.add(work.name() + " – ellenőrizendő (" + work.calculationStatus() + ")");
+                unresolved.add(work.name() + " – " + calculationAction(work.calculationStatus()));
             }
         }
         duplicateChargeWarnings(snapshot, decisions).forEach(unresolved::add);
@@ -458,7 +458,24 @@ public class QuoteCoverageService {
                 line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW)) {
             return CalculationStatus.NEEDS_REVIEW;
         }
+        if (lines.stream().anyMatch(line ->
+                line.calculationResult().status() == CalculationStatus.ESTIMATE)) {
+            return CalculationStatus.ESTIMATE;
+        }
         return lines.isEmpty() ? null : CalculationStatus.VALID;
+    }
+
+    private String calculationAction(CalculationStatus status) {
+        if (status == CalculationStatus.NEEDS_INPUT) {
+            return "a mennyiséghez adat szükséges";
+        }
+        if (status == CalculationStatus.ESTIMATE) {
+            return "becslés átnézése";
+        }
+        if (status == CalculationStatus.INVALID) {
+            return "a számítás ellenőrzése szükséges";
+        }
+        return "ellenőrzés szükséges";
     }
 
     private CoverageSource coverageSource(com.buildassist.calculation.InputSource source) {

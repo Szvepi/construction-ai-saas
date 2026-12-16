@@ -77,7 +77,7 @@ class QuoteCoverageServiceTest {
         assertEquals(CalculationStatus.INVALID, coverage.get(1).calculationStatus());
         var response = service.response(snapshot, List.of(), List.of(), List.of(), true, "fingerprint");
         assertEquals(2, response.unresolvedIssues().size());
-        assertTrue(response.unresolvedIssues().get(1).contains("INVALID"));
+        assertTrue(response.unresolvedIssues().get(1).contains("számítás ellenőrzése szükséges"));
     }
 
     @Test

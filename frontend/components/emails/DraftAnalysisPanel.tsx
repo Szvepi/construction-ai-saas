@@ -379,9 +379,17 @@ export function DraftAnalysisPanel({
                          className="mt-5 scroll-mt-24 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                            <h3 className="text-sm font-semibold text-amber-950">Ajánlat teljességének ellenőrzése</h3>
+                            <h3 className="text-sm font-semibold text-amber-950">Ajánlat összegzése</h3>
                             <p className="mt-1 text-xs text-amber-900">
-                                Ellenőrizd, hogy az e-mailben kért összes munka szerepel-e az ajánlatban.
+                                {coverageItems.filter((work) =>
+                                    work.status === "INCLUDED" && work.calculationStatus !== "ESTIMATE").length} kész
+                                {" · "}
+                                {coverageItems.filter((work) => work.calculationStatus === "ESTIMATE").length} becsült
+                                {" · "}
+                                {coverageItems.filter((work) =>
+                                    work.status === "MISSING"
+                                    || (work.status === "NEEDS_REVIEW"
+                                        && work.calculationStatus !== "ESTIMATE")).length} teendő
                             </p>
                         </div>
                         {!analysisFresh && (
@@ -465,7 +473,7 @@ export function DraftAnalysisPanel({
                                                         : work.calculationStatus === "NEEDS_INPUT"
                                                             ? "hiányzó adat"
                                                             : work.calculationStatus === "ESTIMATE"
-                                                                ? "előzetes becslés, jóváhagyás szükséges"
+                                                                ? "becslés – a tételsornál átnézhető"
                                                             : "feltételezés ellenőrzése szükséges"}
                                                     </p>
                                                 )}
