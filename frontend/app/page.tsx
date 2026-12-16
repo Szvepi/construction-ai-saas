@@ -37,7 +37,7 @@ const benefits: { icon: IconName; title: string; description: string }[] = [
 ];
 
 const steps: { icon: IconName; title: string; description: string }[] = [
-  { icon: "mail", title: "Beérkező ajánlatkérés", description: "Rögzítsd az ajánlatkérést, vagy importáld a csatlakoztatott Gmail-fiókodból." },
+  { icon: "mail", title: "Beérkező ajánlatkérés", description: "Rögzítsd az ügyféltől érkező ajánlatkérést a MIRA-ban." },
   { icon: "sparkles", title: "AI elemzés és kalkuláció", description: "A MIRA segít összegyűjteni a lényeges információkat és összeállítani az ajánlatot." },
   { icon: "check", title: "Kész ajánlat", description: "Ellenőrizd, szerkeszd és küldd el az ajánlatot az ügyfélnek." },
 ];
@@ -115,7 +115,7 @@ export default function HomePage() {
         <h2>Gyakori kérdések</h2>
         <div className={styles.faqGrid}>
           <details><summary>Kinek készült a MIRA?</summary><p>Kivitelezőknek és építőipari vállalkozásoknak, akik egyszerűbben szeretnék kezelni az ajánlatkéréseket.</p></details>
-          <details><summary>Szükségem van Gmail-fiókra?</summary><p>Nem. Az ajánlatkérések kézzel is rögzíthetők; a Gmail csatlakoztatása külön, opcionális lehetőség, ha az integráció engedélyezett.</p></details>
+          <details><summary>Hogyan adhatok meg ajánlatkérést?</summary><p>Az ügyféltől kapott ajánlatkérést kézzel rögzítheted a MIRA-ban, majd az AI segít az ajánlat összeállításában.</p></details>
           <details><summary>Elküldés előtt módosíthatom az ajánlatot?</summary><p>Igen. Az elkészült ajánlatot ellenőrizheted és szerkesztheted, mielőtt elküldöd az ügyfélnek.</p></details>
         </div>
       </section>
