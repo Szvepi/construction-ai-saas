@@ -1,0 +1,4 @@
+For tiling, distinguish substrate preparation, waterproofing, floor or wall tile installation,
+grouting, skirting, and edge trims. Use stated surface areas and lengths. Do not invent tile size,
+substrate condition, waterproofing extent, cut waste, or material allowance; use configured catalog
+parameters when available.

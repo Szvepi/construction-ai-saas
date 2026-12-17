@@ -67,20 +67,19 @@ class DatabaseBootstrapIntegrationTest {
     @Test
     void flywayMigrationsCreateTheCurrentSchemaAndHibernateValidatesIt() {
         assertEquals("mira_test", jdbcTemplate.queryForObject("SELECT current_database()", String.class));
-        assertEquals("mira_test_ai_classification_v3",
+        assertEquals("mira_test_ai_current",
                 jdbcTemplate.queryForObject("SELECT current_schema()", String.class));
-        assertEquals(List.of("1", "2", "3"), jdbcTemplate.query(
+        assertEquals(List.of("1"), jdbcTemplate.query(
                 "SELECT version FROM flyway_schema_history "
                         + "WHERE success = TRUE AND version IS NOT NULL ORDER BY installed_rank",
                 (resultSet, rowNum) -> resultSet.getString(1)));
         assertTrue(migrationExists("1"));
-        assertTrue(migrationExists("2"));
-        assertTrue(migrationExists("3"));
+        assertFalse(migrationExists("2"));
 
         List<String> expectedTables = List.of(
                 "users", "gmail_connections", "emails", "email_drafts", "company_profiles", "catalog_items",
                 "email_classification_daily_budget", "email_classification_user_daily_budget",
-                "email_classification_ai_attempt");
+                "email_classification_ai_attempt", "auth_tokens", "auth_rate_limits");
         for (String table : expectedTables) {
             assertTrue(tableExists(table), "Expected migrated table: " + table);
         }
@@ -89,6 +88,11 @@ class DatabaseBootstrapIntegrationTest {
         assertTrue(columnExists("email_drafts", "draft_version"));
         assertTrue(columnExists("catalog_items", "calculation_config"));
         assertTrue(columnExists("company_profiles", "contact_email"));
+        assertTrue(columnExists("users", "primary_trade_profile"));
+        assertTrue(columnExists("users", "token_version"));
+        assertTrue(columnExists("emails", "user_id"));
+        assertTrue(columnExists("emails", "source"));
+        assertTrue(columnExists("emails", "customer_email"));
         assertTrue(columnExists("gmail_connections", "gmail_sync_retry_at"));
         assertTrue(columnExists("gmail_connections", "gmail_sync_auth_error_category"));
         assertTrue(columnExists("emails", "classification_status"));
@@ -97,6 +101,8 @@ class DatabaseBootstrapIntegrationTest {
         assertTrue(columnExists("emails", "classification_origin"));
         assertTrue(columnExists("emails", "classification_rule_id"));
         assertTrue(columnExists("emails", "classification_active_attempt_id"));
+        assertTrue(columnExists("email_drafts", "quote_response_status"));
+        assertTrue(columnExists("email_drafts", "include_additional_notes"));
         assertFalse(columnExists("email_drafts", "line_items"));
         assertFalse(columnExists("email_drafts", "unmapped_requests"));
         assertFalse(columnExists("email_drafts", "requested_work_items"));

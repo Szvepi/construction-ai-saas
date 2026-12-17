@@ -242,9 +242,9 @@ The customer email address may be added when creating a request or edited before
 
 The current schema is created by the Flyway migrations in `backend/src/main/resources/db/migration/`. Hibernate uses `ddl-auto: validate`; schema creation and updates are owned by Flyway, not by Hibernate.
 
-The current schema includes `users`, `gmail_connections`, `emails`, `email_drafts`, `auth_tokens`, `auth_rate_limits`, `company_profiles`, `catalog_items`, and `email_classification_daily_budget`. Later migrations add direct email ownership/source, local authentication, Gmail backfill/history/retry state, email classification state, company tax/VAT settings, catalog pricing and calculation configuration, and snapshot-backed draft, coverage, fingerprint, and optimistic-version fields. `email_drafts.quote_snapshot` is the sole quote-line/work representation. The old `line_items`, `unmapped_requests`, `requested_work_items`, and `catalog_items.calculation_strategy` columns are not part of this schema.
+The current schema is defined by the single `V1__init_schema.sql` migration and includes `users`, `gmail_connections`, `emails`, `email_drafts`, `auth_tokens`, `auth_rate_limits`, `company_profiles`, `catalog_items`, and email-classification budget/attempt tables. `email_drafts.quote_snapshot` is the sole quote-line/work representation. The old `line_items`, `unmapped_requests`, `requested_work_items`, and `catalog_items.calculation_strategy` columns are not part of this schema.
 
-The consolidation into V1 and the development-database rebuild were intentional. The supported migration chain is the current V1 followed by V2; do not restore superseded migrations or rewrite applied history. A database with a different migration history needs a separately planned forward-only migration, not Flyway repair, clean, or an ad hoc reset.
+The migration history was consolidated for fresh, disposable databases. Any database that has already applied the previous migration chain must be recreated before using this schema; do not point this V1 at an existing Flyway history or run Flyway `repair`/`clean`.
 
 ### Create a clean local database
 
@@ -272,7 +272,7 @@ The fixture explicitly adds 14 net-priced paving, painting, and electrical catal
 ### Backend tests
 
 The `test` Spring profile connects only to `jdbc:postgresql://localhost:5432/mira_test`
-using the isolated `mira_test_ai_classification_v3` schema, requires explicit
+using the isolated `mira_test_ai_current` schema, requires explicit
 `TEST_DATABASE_USERNAME` and `TEST_DATABASE_PASSWORD`, and runs Flyway with Hibernate schema
 validation. It does not use `DATABASE_URL` or fall back to `mira_dev`; the separate schema also
 keeps any older test-schema migration history untouched.
@@ -283,11 +283,8 @@ $env:TEST_DATABASE_PASSWORD = "<test-only-password>"
 mvn -f backend\pom.xml '-Dspring.profiles.active=test' test
 ```
 
-The current Flyway chain is the consolidated `V1__init_schema.sql` followed by
-`V2__classification_optimization.sql`; a V3 can follow for future changes. Do not edit an
-applied migration, run Flyway `repair` or `clean`, or reset a database to work around a
-validation mismatch. The test profile uses its isolated schema instead of changing an
-existing schema.
+The current Flyway chain contains only `V1__init_schema.sql`. The test profile uses its isolated
+schema and requires a fresh `mira_test` database after migration-history consolidation.
 
 ### Manual verification: quote coverage and email sending
 

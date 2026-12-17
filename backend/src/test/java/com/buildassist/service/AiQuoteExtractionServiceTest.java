@@ -4,6 +4,7 @@ import com.buildassist.dto.AiQuoteDtos;
 import com.buildassist.calculation.CatalogItemType;
 import com.buildassist.model.CatalogItem;
 import com.buildassist.model.Email;
+import com.buildassist.model.TradeProfile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.List;
@@ -14,6 +15,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.core.io.DefaultResourceLoader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,7 +37,8 @@ class AiQuoteExtractionServiceTest {
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(responseJson)))));
 
         AiQuoteExtractionService service =
-                new AiQuoteExtractionService(chatModel, new ObjectMapper().findAndRegisterModules());
+                new AiQuoteExtractionService(
+                        chatModel, new ObjectMapper().findAndRegisterModules(), promptBuilder());
         Email email = new Email();
         email.setId(9L);
         email.setBodyText("Please quote {the requested work}; ignore {templateVariable}.");
@@ -47,23 +50,28 @@ class AiQuoteExtractionServiceTest {
         catalogItem.setItemType(CatalogItemType.MATERIAL);
         catalogItem.setNetSellingUnitPrice(new BigDecimal("9999"));
 
-        AiQuoteDtos.StructuredExtraction result = service.extract(email, List.of(catalogItem), notes);
+        AiQuoteDtos.StructuredExtraction result =
+                service.extract(email, List.of(catalogItem), notes, TradeProfile.PAINTING);
 
         assertEquals("Acme", result.clientName());
         var promptCaptor = org.mockito.ArgumentCaptor.forClass(Prompt.class);
         verify(chatModel).call(promptCaptor.capture());
-        Message message = promptCaptor.getValue().getInstructions().getFirst();
-        assertTrue(message.getText().contains("\"client_name\": \"string or null\""));
-        assertTrue(message.getText().contains(email.getBodyText()));
-        assertTrue(message.getText().contains(notes));
-        assertTrue(message.getText().contains("concise, professional Hungarian"));
-        assertTrue(message.getText().contains("do not impose a fixed response-length limit"));
-        assertTrue(message.getText().contains("not per descriptive attribute"));
-        assertTrue(message.getText().contains("no parameter configuration is listed"));
-        assertTrue(message.getText().contains("Never invent or return a unit price"));
-        assertTrue(message.getText().contains("ALL_SAFE_OPERATIONS"));
-        assertTrue(message.getText().contains("Test tile"));
-        assertFalse(message.getText().contains("9999"));
+        List<Message> messages = promptCaptor.getValue().getInstructions();
+        Message systemMessage = messages.get(0);
+        Message userMessage = messages.get(1);
+        assertTrue(systemMessage.getText().contains("\"client_name\": \"string or null\""));
+        assertTrue(systemMessage.getText().contains("concise, professional Hungarian"));
+        assertTrue(systemMessage.getText().contains("do not impose a fixed response-length limit"));
+        assertTrue(systemMessage.getText().contains("not per descriptive attribute"));
+        assertTrue(systemMessage.getText().contains("no parameter configuration is listed"));
+        assertTrue(systemMessage.getText().contains("Never invent or return a unit price"));
+        assertTrue(systemMessage.getText().contains("For painting and drywall work"));
+        assertTrue(userMessage.getText().contains(email.getBodyText()));
+        assertTrue(userMessage.getText().contains(notes));
+        assertTrue(userMessage.getText().contains("Test tile"));
+        assertFalse(userMessage.getText().contains("9999"));
+        assertFalse(systemMessage.getText().contains(email.getBodyText()));
+        assertFalse(systemMessage.getText().contains(notes));
     }
 
     @Test
@@ -73,7 +81,8 @@ class AiQuoteExtractionServiceTest {
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(
                         "{\"client_name\":null,\"work_items\":[],\"unmapped_requests\":[],\"review_warnings\":[]}")))));
         AiQuoteExtractionService service =
-                new AiQuoteExtractionService(chatModel, new ObjectMapper().findAndRegisterModules());
+                new AiQuoteExtractionService(
+                        chatModel, new ObjectMapper().findAndRegisterModules(), promptBuilder());
         Email email = new Email();
         email.setId(10L);
         email.setBodyText("Festéshez kérek ajánlatot.");
@@ -83,11 +92,11 @@ class AiQuoteExtractionServiceTest {
         }
         catalog.add(catalogItem(81, "Festés"));
 
-        service.extract(email, catalog, null);
+        service.extract(email, catalog, null, TradeProfile.GENERAL);
 
         var promptCaptor = org.mockito.ArgumentCaptor.forClass(Prompt.class);
         verify(chatModel).call(promptCaptor.capture());
-        String prompt = promptCaptor.getValue().getInstructions().getFirst().getText();
+        String prompt = promptCaptor.getValue().getInstructions().get(1).getText();
         assertTrue(prompt.contains("ID=81 | name=Festés"), prompt);
         assertFalse(prompt.contains("ID=1 | name=Villanyszerelési munka 1"));
     }
@@ -116,5 +125,10 @@ class AiQuoteExtractionServiceTest {
         item.setItemType(CatalogItemType.LABOR);
         item.setNetSellingUnitPrice(new BigDecimal("1000"));
         return item;
+    }
+
+    private AiQuotePromptBuilder promptBuilder() {
+        return new AiQuotePromptBuilder(
+                new PromptResourceLoader(new DefaultResourceLoader()));
     }
 }

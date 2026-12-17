@@ -355,6 +355,8 @@ class EmailClassificationBudgetIntegrationTest {
                 emails,
                 connections,
                 model,
+                new EmailClassificationPrompt(
+                        new PromptResourceLoader(new org.springframework.core.io.DefaultResourceLoader())),
                 budgets,
                 appProperties,
                 new ObjectMapper(),

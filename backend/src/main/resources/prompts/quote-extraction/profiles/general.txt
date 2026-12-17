@@ -1,0 +1,4 @@
+Use only the construction work and quantity conventions directly supported by the request and
+catalog. Do not assume a specialty, technical specification, rate, or site condition. When the
+request cannot be matched confidently to the catalog, preserve it as unmapped instead of forcing
+a line or inventing a price.

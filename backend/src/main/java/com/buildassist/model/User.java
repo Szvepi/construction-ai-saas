@@ -29,4 +29,8 @@ public class User {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "primary_trade_profile", length = 32)
+    private TradeProfile primaryTradeProfile;
+
 }

@@ -42,7 +42,7 @@ Important config & runtime notes
 - Swagger UI: `http://localhost:8080/swagger-ui.html` exposes controllers/DTOs for quick inspection.
 
 Data model & persistence pointers
-- Flyway migrations begin at `V1__init_schema.sql`; `V5` adds direct email ownership/source, local auth tokens, and persistent auth rate-limit buckets.
+- `V1__init_schema.sql` defines the complete schema for fresh databases; all current schema changes belong in that single migration.
 - `GmailConnection` entity maps encrypted tokens to the `gmail_connections` row. `email_drafts` status CHECK allows only `DRAFT` or `SENT`.
 
 Examples (API surfaces agents will call or extend)

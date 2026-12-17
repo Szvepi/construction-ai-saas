@@ -2,11 +2,25 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TABLE users
 (
-    id            BIGSERIAL PRIMARY KEY,
-    email         VARCHAR(255) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    is_active     BOOLEAN      NOT NULL DEFAULT FALSE,
-    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id                    BIGSERIAL PRIMARY KEY,
+    email                 VARCHAR(255) NOT NULL UNIQUE,
+    password_hash         VARCHAR(255),
+    is_active             BOOLEAN      NOT NULL DEFAULT FALSE,
+    token_version         BIGINT       NOT NULL DEFAULT 1,
+    primary_trade_profile VARCHAR(32),
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT users_primary_trade_profile_check CHECK (
+        primary_trade_profile IS NULL
+        OR primary_trade_profile IN (
+            'PAVING',
+            'ELECTRICAL',
+            'PAINTING',
+            'PLUMBING',
+            'MASONRY',
+            'TILING',
+            'GENERAL'
+        )
+    )
 );
 
 CREATE TABLE gmail_connections
@@ -53,41 +67,58 @@ CREATE TABLE gmail_connections
         CHECK (gmail_sync_retry_attempts >= 0)
 );
 
-UPDATE gmail_connections
-SET gmail_sync_auth_error_category = 'UNKNOWN',
-    gmail_sync_auth_required_at = NOW()
-WHERE gmail_sync_auth_required = TRUE;
-
 CREATE TABLE emails
 (
-    id                  BIGSERIAL PRIMARY KEY,
-    gmail_connection_id BIGINT       NOT NULL REFERENCES gmail_connections (id) ON DELETE CASCADE,
-    gmail_message_id    VARCHAR(255) NOT NULL,
-    subject             VARCHAR(500),
-    from_address        VARCHAR(255),
-    body_text           TEXT,
-    email_received_at   TIMESTAMPTZ  NOT NULL,
-    synced_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    is_replied          BOOLEAN      NOT NULL DEFAULT FALSE,
-    category            VARCHAR(50)  NOT NULL DEFAULT 'OTHER',
-    classification_metadata TEXT,
-    classification_status VARCHAR(20) NOT NULL DEFAULT 'LEGACY',
-    classification_source VARCHAR(20) NOT NULL DEFAULT 'LEGACY',
-    classification_version VARCHAR(32),
-    classification_reason VARCHAR(500),
-    classification_evidence VARCHAR(500),
-    classification_attempts INTEGER NOT NULL DEFAULT 0,
-    classification_retry_at TIMESTAMPTZ,
+    id                             BIGSERIAL PRIMARY KEY,
+    user_id                        BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    source                         VARCHAR(20)  NOT NULL DEFAULT 'GMAIL',
+    customer_email                 VARCHAR(255),
+    gmail_connection_id            BIGINT REFERENCES gmail_connections (id) ON DELETE CASCADE,
+    gmail_message_id               VARCHAR(255),
+    subject                        VARCHAR(500),
+    from_address                   VARCHAR(255),
+    body_text                      TEXT,
+    email_received_at              TIMESTAMPTZ  NOT NULL,
+    synced_at                      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    is_replied                     BOOLEAN      NOT NULL DEFAULT FALSE,
+    category                       VARCHAR(50)  NOT NULL DEFAULT 'OTHER',
+    classification_metadata        TEXT,
+    classification_status          VARCHAR(20)  NOT NULL DEFAULT 'LEGACY',
+    classification_source          VARCHAR(20)  NOT NULL DEFAULT 'LEGACY',
+    classification_version         VARCHAR(32),
+    classification_reason          VARCHAR(500),
+    classification_evidence        VARCHAR(500),
+    classification_attempts        INTEGER      NOT NULL DEFAULT 0,
+    classification_retry_at        TIMESTAMPTZ,
     classification_last_attempt_at TIMESTAMPTZ,
-    CONSTRAINT emails_connection_message_unique UNIQUE (gmail_connection_id, gmail_message_id),
+    classification_queue_type      VARCHAR(24)  NOT NULL DEFAULT 'HISTORICAL',
+    classification_origin          VARCHAR(24)  NOT NULL DEFAULT 'HISTORICAL',
+    classification_rule_id         VARCHAR(64),
+    classification_queued_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    classification_started_at      TIMESTAMPTZ,
+    classification_completed_at    TIMESTAMPTZ,
+    classification_active_attempt_id BIGINT,
+    CONSTRAINT emails_source_check CHECK (source IN ('GMAIL', 'MANUAL')),
+    CONSTRAINT emails_source_connection_check CHECK (
+        (source = 'GMAIL' AND gmail_connection_id IS NOT NULL AND gmail_message_id IS NOT NULL)
+        OR (source = 'MANUAL' AND gmail_connection_id IS NULL AND gmail_message_id IS NULL)
+    ),
     CONSTRAINT emails_category_check
-        CHECK (category IN ('QUOTE_REQUEST', 'SPAM', 'OTHER', 'CLASSIFICATION_REVIEW')),
+        CHECK (category IN ('QUOTE_REQUEST', 'SPAM', 'OTHER', 'CLASSIFICATION_REVIEW', 'UNCLASSIFIED')),
     CONSTRAINT emails_classification_status_check
         CHECK (classification_status IN ('PENDING', 'RETRY', 'PROCESSING', 'CLASSIFIED', 'REVIEW', 'FAILED', 'LEGACY')),
     CONSTRAINT emails_classification_source_check
-        CHECK (classification_source IN ('PENDING', 'AI', 'MANUAL', 'LEGACY')),
+        CHECK (classification_source IN ('PENDING', 'AI', 'RULE', 'MANUAL', 'LEGACY')),
+    CONSTRAINT emails_classification_queue_type_check
+        CHECK (classification_queue_type IN ('FRESH', 'HISTORICAL', 'RECLASSIFICATION', 'RETRY', 'MANUAL')),
+    CONSTRAINT emails_classification_origin_check
+        CHECK (classification_origin IN ('FRESH', 'HISTORICAL', 'RECLASSIFICATION', 'MANUAL')),
     CONSTRAINT emails_classification_attempts_check CHECK (classification_attempts >= 0)
 );
+
+CREATE UNIQUE INDEX emails_gmail_message_unique
+    ON emails (gmail_connection_id, gmail_message_id)
+    WHERE source = 'GMAIL';
 
 CREATE TABLE email_drafts
 (
@@ -97,7 +128,7 @@ CREATE TABLE email_drafts
     draft_body              TEXT        NOT NULL,
     client_name             VARCHAR(255),
     additional_notes        TEXT,
-    include_additional_notes BOOLEAN     NOT NULL DEFAULT TRUE,
+    include_additional_notes BOOLEAN     NOT NULL DEFAULT FALSE,
     status                  VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     sent_at                 TIMESTAMPTZ,
@@ -106,11 +137,14 @@ CREATE TABLE email_drafts
     acknowledged_warnings   TEXT,
     analysis_fingerprint    VARCHAR(64),
     quote_snapshot          TEXT,
+    quote_response_status   VARCHAR(20),
     CONSTRAINT email_drafts_status_check
         CHECK (status IN ('DRAFT', 'PENDING_REVIEW', 'READY', 'SENT')),
     CONSTRAINT email_drafts_quote_snapshot_object_check
         CHECK (quote_snapshot IS NULL OR jsonb_typeof(quote_snapshot::jsonb) = 'object'),
-    CONSTRAINT email_drafts_draft_version_check CHECK (draft_version >= 0)
+    CONSTRAINT email_drafts_draft_version_check CHECK (draft_version >= 0),
+    CONSTRAINT email_drafts_quote_response_status_check
+        CHECK (quote_response_status IS NULL OR quote_response_status IN ('ACCEPTED', 'REJECTED'))
 );
 
 CREATE TABLE company_profiles
@@ -133,6 +167,7 @@ CREATE TABLE company_profiles
     door           VARCHAR(50),
     offeror_name   VARCHAR(255),
     offeror_phone  VARCHAR(100),
+    contact_email  VARCHAR(320),
     vat_registered BOOLEAN      NOT NULL DEFAULT FALSE,
     tax_regime     VARCHAR(32)  NOT NULL DEFAULT 'AAM',
     vat_rate       NUMERIC(5, 2),
@@ -179,6 +214,7 @@ CREATE TABLE catalog_items
 CREATE INDEX idx_emails_gmail_connection ON emails (gmail_connection_id);
 CREATE INDEX idx_emails_email_received_at ON emails (email_received_at DESC);
 CREATE INDEX idx_emails_category ON emails (category);
+CREATE INDEX emails_user_received_idx ON emails (user_id, email_received_at DESC, id DESC);
 CREATE INDEX idx_gmail_connections_sync_retry
     ON gmail_connections (gmail_sync_retry_at)
     WHERE gmail_sync_retry_at IS NOT NULL;
@@ -186,6 +222,8 @@ CREATE INDEX idx_email_drafts_email_id ON email_drafts (email_id);
 CREATE INDEX idx_catalog_items_user_id ON catalog_items (user_id);
 CREATE INDEX idx_emails_classification_due
     ON emails (classification_status, classification_retry_at, email_received_at, id);
+CREATE INDEX idx_emails_classification_queue
+    ON emails (classification_status, classification_queue_type, classification_queued_at, email_received_at, id);
 CREATE INDEX idx_emails_connection_received_id
     ON emails (gmail_connection_id, email_received_at DESC, id DESC);
 CREATE INDEX idx_emails_connection_category_received_id
@@ -198,5 +236,80 @@ CREATE INDEX idx_emails_from_address_trgm ON emails USING GIN (LOWER(from_addres
 CREATE TABLE email_classification_daily_budget
 (
     budget_date DATE PRIMARY KEY,
-    attempts    INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)
+    attempts    INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    successful_calls INTEGER NOT NULL DEFAULT 0 CHECK (successful_calls >= 0),
+    failed_calls INTEGER NOT NULL DEFAULT 0 CHECK (failed_calls >= 0),
+    classification_failures INTEGER NOT NULL DEFAULT 0 CHECK (classification_failures >= 0),
+    prefiltered_emails INTEGER NOT NULL DEFAULT 0 CHECK (prefiltered_emails >= 0),
+    input_tokens BIGINT NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens BIGINT NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    estimated_cost_usd NUMERIC(18, 9) NOT NULL DEFAULT 0 CHECK (estimated_cost_usd >= 0),
+    limit_hits INTEGER NOT NULL DEFAULT 0 CHECK (limit_hits >= 0)
+);
+
+CREATE TABLE email_classification_user_daily_budget
+(
+    budget_date              DATE           NOT NULL,
+    user_id                  BIGINT         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    attempts                 INTEGER        NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    successful_calls         INTEGER        NOT NULL DEFAULT 0 CHECK (successful_calls >= 0),
+    failed_calls             INTEGER        NOT NULL DEFAULT 0 CHECK (failed_calls >= 0),
+    classification_failures INTEGER        NOT NULL DEFAULT 0 CHECK (classification_failures >= 0),
+    prefiltered_emails       INTEGER        NOT NULL DEFAULT 0 CHECK (prefiltered_emails >= 0),
+    input_tokens             BIGINT         NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens            BIGINT         NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    estimated_cost_usd       NUMERIC(18, 9) NOT NULL DEFAULT 0 CHECK (estimated_cost_usd >= 0),
+    limit_hits               INTEGER        NOT NULL DEFAULT 0 CHECK (limit_hits >= 0),
+    last_claimed_at          TIMESTAMPTZ,
+    PRIMARY KEY (budget_date, user_id)
+);
+
+CREATE TABLE email_classification_ai_attempt
+(
+    id                 BIGSERIAL PRIMARY KEY,
+    email_id           BIGINT         NOT NULL REFERENCES emails (id) ON DELETE CASCADE,
+    user_id            BIGINT         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    budget_date        DATE           NOT NULL,
+    attempt_number     INTEGER        NOT NULL CHECK (attempt_number > 0),
+    queue_type         VARCHAR(24)    NOT NULL
+        CHECK (queue_type IN ('FRESH', 'HISTORICAL', 'RECLASSIFICATION', 'RETRY')),
+    origin_type        VARCHAR(24)    NOT NULL
+        CHECK (origin_type IN ('FRESH', 'HISTORICAL', 'RECLASSIFICATION')),
+    outcome            VARCHAR(16)    NOT NULL
+        CHECK (outcome IN ('STARTED', 'SUCCEEDED', 'FAILED', 'STALE')),
+    input_tokens       INTEGER        NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens      INTEGER        NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    estimated_cost_usd NUMERIC(18, 9) NOT NULL DEFAULT 0 CHECK (estimated_cost_usd >= 0),
+    usage_reported     BOOLEAN        NOT NULL DEFAULT FALSE,
+    failure_category   VARCHAR(64),
+    started_at         TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    completed_at       TIMESTAMPTZ
+);
+
+CREATE INDEX idx_email_classification_user_budget_fairness
+    ON email_classification_user_daily_budget (budget_date, last_claimed_at, user_id);
+CREATE INDEX idx_email_classification_ai_attempt_user_date
+    ON email_classification_ai_attempt (user_id, budget_date, outcome);
+CREATE INDEX idx_email_classification_ai_attempt_email
+    ON email_classification_ai_attempt (email_id, started_at DESC);
+
+CREATE UNIQUE INDEX users_email_lower_unique ON users (LOWER(email));
+
+CREATE TABLE auth_tokens
+(
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    BIGINT       NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    token_hash VARCHAR(64)  NOT NULL UNIQUE,
+    token_type VARCHAR(24)  NOT NULL,
+    expires_at TIMESTAMPTZ  NOT NULL,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT auth_tokens_type_check CHECK (token_type IN ('VERIFY_EMAIL', 'RESET_PASSWORD'))
+);
+CREATE INDEX auth_tokens_user_type_idx ON auth_tokens (user_id, token_type);
+
+CREATE TABLE auth_rate_limits
+(
+    bucket_key        VARCHAR(180) PRIMARY KEY,
+    window_started_at TIMESTAMPTZ NOT NULL,
+    request_count     INTEGER     NOT NULL CHECK (request_count > 0)
 );

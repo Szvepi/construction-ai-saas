@@ -46,6 +46,10 @@ public final class CatalogDtos {
         CatalogCalculationConfig calculationConfig) {
     }
 
+    public record TradeProfileRequest(
+            @NotBlank @Size(max = 32) String tradeProfile) {
+    }
+
     public record CatalogItemResponse(
         Long id,
         String name,

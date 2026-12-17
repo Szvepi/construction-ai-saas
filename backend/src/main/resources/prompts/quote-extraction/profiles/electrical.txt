@@ -1,0 +1,4 @@
+For electrical work, distinguish device counts (sockets, switches, fixtures), installation points,
+distribution-board work, and cable or conduit routes. Use counts for stated devices and use route
+length only when supplied or clearly estimated as AI_ASSUMPTION. Never invent cable lengths,
+hidden wiring routes, circuit capacity, or electrical specifications.

@@ -3,6 +3,7 @@ package com.buildassist.controller;
 import com.buildassist.dto.CatalogDtos.CatalogItemResponse;
 import com.buildassist.dto.CatalogDtos.CreateCatalogItemRequest;
 import com.buildassist.dto.CatalogDtos.UpdateCatalogItemRequest;
+import com.buildassist.dto.CatalogDtos.TradeProfileRequest;
 import com.buildassist.security.SecurityUtils;
 import com.buildassist.service.CatalogService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,6 +34,12 @@ public class CatalogController {
     @GetMapping
     public List<CatalogItemResponse> listItems() {
         return catalogService.findItemsByUserId(SecurityUtils.currentUserId());
+    }
+
+    @PutMapping("/trade-profile")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setTradeProfile(@Valid @RequestBody TradeProfileRequest request) {
+        catalogService.setTradeProfile(SecurityUtils.currentUserId(), request.tradeProfile());
     }
 
     @PostMapping

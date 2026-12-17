@@ -57,6 +57,7 @@ class EmailClassificationServiceTest {
 
     private EmailClassificationService service;
     private AppProperties appProperties;
+    private EmailClassificationPrompt classificationPrompt;
 
     @BeforeEach
     void setUp() {
@@ -74,12 +75,15 @@ class EmailClassificationServiceTest {
         appProperties.getEmailClassification().setMaxInputTokens(4_000);
         appProperties.getEmailClassification().setMaxOutputTokens(256);
         appProperties.getEmailClassification().setMetricsIntervalMs(300_000);
+        classificationPrompt = new EmailClassificationPrompt(
+                new PromptResourceLoader(new org.springframework.core.io.DefaultResourceLoader()));
         TaskExecutor directExecutor = Runnable::run;
         lenient().when(budgets.currentBudgetDate()).thenReturn(LocalDate.now(Clock.fixed(NOW, ZoneOffset.UTC)));
         service = new EmailClassificationService(
                 emails,
                 connections,
                 model,
+                classificationPrompt,
                 budgets,
                 appProperties,
                 new ObjectMapper(),
@@ -471,7 +475,7 @@ class EmailClassificationServiceTest {
         org.mockito.ArgumentCaptor<String> context = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(model).classify(context.capture());
         assertTrue(OpenAiTokenCounter.count(
-                SpringAiEmailClassificationModel.EMAIL_CLASSIFY_PROMPT + "\n" + context.getValue()) + 8 <= 512);
+                classificationPrompt.systemPrompt() + "\n" + context.getValue()) + 8 <= 512);
         assertTrue(context.getValue().contains("Új tetőfedési munkára"));
     }
 

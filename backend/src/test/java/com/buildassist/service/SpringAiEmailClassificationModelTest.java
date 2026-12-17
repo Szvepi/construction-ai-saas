@@ -8,11 +8,13 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.core.io.DefaultResourceLoader;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -30,7 +32,9 @@ class SpringAiEmailClassificationModelTest {
         properties.getEmailClassification().setMaxOutputTokens(256);
 
         SpringAiEmailClassificationModel model =
-                new SpringAiEmailClassificationModel(chatModel, properties);
+                new SpringAiEmailClassificationModel(
+                        chatModel, properties,
+                        new EmailClassificationPrompt(new PromptResourceLoader(new DefaultResourceLoader())));
         var result = model.classify("Teszt email");
         assertEquals("{\"category\":\"OTHER\",\"reason\":\"Értesítés.\",\"evidence\":\"\"}", result.content());
 
@@ -39,5 +43,7 @@ class SpringAiEmailClassificationModelTest {
         OpenAiChatOptions options = (OpenAiChatOptions) promptCaptor.getValue().getOptions();
         assertEquals(256, options.getMaxCompletionTokens());
         assertNull(options.getMaxTokens());
+        assertTrue(promptCaptor.getValue().getInstructions().getFirst().getText()
+                .contains("Your only task is to classify the email."));
     }
 }

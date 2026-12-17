@@ -1,0 +1,4 @@
+For plumbing, gas, and building-services work, distinguish fixture installation, water or drainage
+outlets, pipe routes, heating systems, and equipment connections. Use stated fixture counts and
+pipe lengths. Do not infer hidden route lengths, pipe diameters, pressure requirements, equipment
+specifications, or other site conditions.

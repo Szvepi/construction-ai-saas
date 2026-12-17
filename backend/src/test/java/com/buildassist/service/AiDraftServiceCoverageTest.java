@@ -19,11 +19,13 @@ import com.buildassist.model.CompanyProfile;
 import com.buildassist.model.Email;
 import com.buildassist.model.EmailDraft;
 import com.buildassist.model.GmailConnection;
+import com.buildassist.model.TradeProfile;
 import com.buildassist.model.User;
 import com.buildassist.repository.CatalogItemRepository;
 import com.buildassist.repository.CompanyProfileRepository;
 import com.buildassist.repository.EmailDraftRepository;
 import com.buildassist.repository.EmailRepository;
+import com.buildassist.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -53,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -69,6 +72,7 @@ class AiDraftServiceCoverageTest {
 
     @Mock private EmailRepository emailRepository;
     @Mock private CatalogItemRepository catalogItemRepository;
+    @Mock private UserRepository userRepository;
     @Mock private CompanyProfileRepository companyProfileRepository;
     @Mock private EmailDraftRepository emailDraftRepository;
     @Mock private SpringTemplateEngine templateEngine;
@@ -95,13 +99,16 @@ class AiDraftServiceCoverageTest {
         AiQuoteSnapshotBuilder builder = new AiQuoteSnapshotBuilder(objectMapper);
         DraftQuotePricingService pricingService = new DraftQuotePricingService();
         aiDraftService = new AiDraftService(
-                emailRepository, catalogItemRepository, companyProfileRepository,
+                emailRepository, catalogItemRepository, userRepository, companyProfileRepository,
                 emailDraftRepository, objectMapper, templateEngine, quotePdfService, quoteEmailDeliveryService,
                 coverageService, aiQuoteExtractionService, builder, snapshotService, pricingService,
                 quoteSetupValidationService);
 
         User user = new User();
         user.setId(USER_ID);
+        org.mockito.Mockito.lenient()
+                .when(userRepository.findById(USER_ID))
+                .thenReturn(Optional.of(user));
         GmailConnection connection = new GmailConnection();
         connection.setUser(user);
         email = new Email();
@@ -161,7 +168,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void savesAValidatedSnapshotAsTheOnlyQuoteLineSource() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
 
         DraftDtos.AnalysisResponse response = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -179,6 +186,22 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void passesTheUsersSavedTradeProfileToQuoteExtraction() throws Exception {
+        User user = new User();
+        user.setId(USER_ID);
+        user.setPrimaryTradeProfile(TradeProfile.PAINTING);
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(aiQuoteExtractionService.extract(
+                eq(email), eq(List.of(catalogItem)), isNull(), eq(TradeProfile.PAINTING)))
+                .thenReturn(validExtraction());
+
+        aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+
+        verify(aiQuoteExtractionService).extract(
+                eq(email), eq(List.of(catalogItem)), isNull(), eq(TradeProfile.PAINTING));
+    }
+
+    @Test
     void savesSupplementaryNotesWithoutAiAndReusesThatDraftForLaterAnalysis() throws Exception {
         DraftDtos.AdditionalNotesResponse savedNotes =
                 aiDraftService.saveAdditionalNotes(EMAIL_ID, USER_ID, "  telefonos egyeztetés  ");
@@ -187,10 +210,10 @@ class AiDraftServiceCoverageTest {
         assertEquals(EmailDraft.DraftStatus.DRAFT, savedDraft.getStatus());
         assertEquals("", savedDraft.getDraftBody());
         assertNull(savedDraft.getQuoteSnapshotJson());
-        verify(aiQuoteExtractionService, never()).extract(any(), any(), any());
+        verify(aiQuoteExtractionService, never()).extract(any(), any(), any(), isNull());
 
         when(aiQuoteExtractionService.extract(
-                eq(email), eq(List.of(catalogItem)), eq("telefonos egyeztetés")))
+                eq(email), eq(List.of(catalogItem)), eq("telefonos egyeztetés"), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse analysis =
                 aiDraftService.analyzeEmail(EMAIL_ID, USER_ID, savedNotes.additionalNotes());
@@ -206,13 +229,13 @@ class AiDraftServiceCoverageTest {
                         List.of("COMPANY_PROFILE", "CATALOG")))
                 .when(quoteSetupValidationService).requireReady(USER_ID);
         when(quoteSetupValidationService.catalogItemsForAnalysis(USER_ID)).thenReturn(List.of());
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of()), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of()), eq(null), isNull()))
                 .thenReturn(validExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
 
         assertEquals(DRAFT_ID, analysis.draftId());
-        verify(aiQuoteExtractionService).extract(eq(email), eq(List.of()), eq(null));
+        verify(aiQuoteExtractionService).extract(eq(email), eq(List.of()), eq(null), isNull());
         assertThrows(QuoteSetupIncompleteException.class,
                 () -> aiDraftService.generateAndSaveDraft(EMAIL_ID, USER_ID));
 
@@ -224,7 +247,7 @@ class AiDraftServiceCoverageTest {
         org.mockito.Mockito.doThrow(new QuoteSetupIncompleteException(
                         List.of("COMPANY_PROFILE", "CATALOG")))
                 .when(quoteSetupValidationService).requireReady(USER_ID);
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, "test"));
@@ -238,7 +261,7 @@ class AiDraftServiceCoverageTest {
             assertThrows(QuoteSetupIncompleteException.class,
                     () -> generateController.generate(EMAIL_ID));
 
-            verify(aiQuoteExtractionService).extract(eq(email), eq(List.of(catalogItem)), eq(null));
+            verify(aiQuoteExtractionService).extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull());
             verify(emailDraftRepository).save(any(EmailDraft.class));
         } finally {
             SecurityContextHolder.clearContext();
@@ -247,7 +270,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void preservesCoverageDecisionOnlyWhenTheAnalyzedWorkAndItsLineAreUnchanged() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse first = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         AiDtos.CoverageWorkItem work = aiDraftService.getCoverage(DRAFT_ID, USER_ID)
@@ -288,7 +311,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void clearsCoverageDecisionWhenTheAnalyzedLineChanges() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction())
                 .thenReturn(invalidOperationExtraction());
         DraftDtos.AnalysisResponse first = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -310,7 +333,7 @@ class AiDraftServiceCoverageTest {
     void persistsUserQuantityOverridesInTheSnapshotAndRepricesFromTheCatalog() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
@@ -342,7 +365,7 @@ class AiDraftServiceCoverageTest {
     void clearsMissingInputReviewWhenUserConfirmsItsValue() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(missingCountReviewExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
@@ -373,7 +396,7 @@ class AiDraftServiceCoverageTest {
     void persistsApprovalForLineAssumptionsWithoutChangedInputs() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(lineAssumptionReviewExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
@@ -402,7 +425,7 @@ class AiDraftServiceCoverageTest {
                 Optional.ofNullable(savedDraft));
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         when(templateEngine.process(anyString(), any(Context.class))).thenReturn("snapshot-backed HTML");
         when(quotePdfService.render("snapshot-backed HTML")).thenReturn(new byte[]{1, 2, 3});
@@ -429,7 +452,7 @@ class AiDraftServiceCoverageTest {
         profile.setTaxRegime("VAT_REGISTERED");
         profile.setVatRate(new BigDecimal("18"));
         when(companyProfileRepository.findByUserId(USER_ID)).thenReturn(Optional.of(profile));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         when(templateEngine.process(anyString(), any(Context.class))).thenReturn("taxed HTML");
 
@@ -450,7 +473,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void appliesAamTaxRegimeWithoutChargingVat() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -464,7 +487,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void rejectsStaleDraftVersionBeforeApplyingEdits() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
 
@@ -478,7 +501,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void mapsDistinctSameNamedUnmappedWorksAndRepeatingTheRequestIsIdempotent() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(twoUnmappedSameNameWorks());
         email.setBodyText("20 m2 festése. 35 m2 festése.");
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -512,7 +535,7 @@ class AiDraftServiceCoverageTest {
     void unmappedCrushedStoneRequiresThicknessInsteadOfTreatingAreaAsVolume() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -544,7 +567,7 @@ class AiDraftServiceCoverageTest {
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(mappedCrushedStoneClarificationExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -599,7 +622,7 @@ class AiDraftServiceCoverageTest {
         assertEquals(0, new BigDecimal("13.5").compareTo(
                 updated.quoteSnapshot().lineItems().getFirst().requiredQuantity().value()));
         assertEquals(0, new BigDecimal("67500").compareTo(updated.netQuotePrice()));
-        verify(aiQuoteExtractionService, times(1)).extract(eq(email), eq(List.of(catalogItem)), eq(null));
+        verify(aiQuoteExtractionService, times(1)).extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull());
     }
 
     @Test
@@ -607,7 +630,7 @@ class AiDraftServiceCoverageTest {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Nyaralásról szeretnék kérdezni.");
         String message = "Ez a szöveg nem építőipari ajánlatkérés.";
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(new AiQuoteDtos.StructuredExtraction(
                         null, List.of(), List.of(), List.of(), false, message));
 
@@ -624,7 +647,7 @@ class AiDraftServiceCoverageTest {
     void doesNotAskForASeparateClarificationForAnAiEstimate() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(mappedCrushedStoneEstimateExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -643,7 +666,7 @@ class AiDraftServiceCoverageTest {
     void asksOnlyForAnInputThatCannotBeEstimated() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(mappedCrushedStoneEstimateWithMissingCustomerInputExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -669,7 +692,7 @@ class AiDraftServiceCoverageTest {
     void unmappedCrushedStoneUsesUserThicknessAndPersistsCalculatedQuantityAndPrice() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
@@ -697,7 +720,7 @@ class AiDraftServiceCoverageTest {
     void changingMappedThicknessRecalculatesPriceAndInvalidatesLineFingerprint() throws Exception {
         configureCrushedStoneCatalog(null);
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
@@ -739,7 +762,7 @@ class AiDraftServiceCoverageTest {
         configureCrushedStoneCatalog(new CatalogParameterDefault(
                 new BigDecimal("0.15"), "m", InputSource.CATALOG_DEFAULT));
         email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
@@ -768,7 +791,7 @@ class AiDraftServiceCoverageTest {
         configureCrushedStoneCatalog(new CatalogParameterDefault(
                 new BigDecimal("0.15"), "m", InputSource.CATALOG_DEFAULT));
         email.setBodyText("Kocsibeálló 45 m2, a zúzottkő alapréteg vastagsága 20 cm.");
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtractionWithCustomerThickness());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
@@ -788,7 +811,7 @@ class AiDraftServiceCoverageTest {
     void manualQuoteLineCanBeAddedEditedAndDeletedWithoutChangingCatalog() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         String workId = analysis.quoteSnapshot().workItems().getFirst().workId();
@@ -824,7 +847,7 @@ class AiDraftServiceCoverageTest {
     void aiRecommendationCanBeAddedAsManualQuoteLineOrDeleted() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(recommendationExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot recommendation = analysis.quoteSnapshot().workItems().stream()
@@ -866,7 +889,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void reanalysisPreservesStandaloneManualLines() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse initial = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftDtos.GenerateDraftResponse added = aiDraftService.addManualLine(
@@ -879,7 +902,7 @@ class AiDraftServiceCoverageTest {
 
         String additionalNotes = "Telefonos egyeztetés alapján";
         when(aiQuoteExtractionService.extract(
-                eq(email), eq(List.of(catalogItem)), eq(additionalNotes)))
+                eq(email), eq(List.of(catalogItem)), eq(additionalNotes), isNull()))
                 .thenReturn(validExtraction());
 
         DraftDtos.AnalysisResponse reanalyzed =
@@ -901,7 +924,7 @@ class AiDraftServiceCoverageTest {
 
     @Test
     void reanalysisReattachesManualLinesToAUniqueMatchingAnalyzedWork() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse initial = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         String oldWorkId = initial.quoteSnapshot().workItems().getFirst().workId();
@@ -914,7 +937,7 @@ class AiDraftServiceCoverageTest {
                 .findFirst().orElseThrow().lineItemId();
         String additionalNotes = "Telefonos egyeztetés alapján";
         when(aiQuoteExtractionService.extract(
-                eq(email), eq(List.of(catalogItem)), eq(additionalNotes)))
+                eq(email), eq(List.of(catalogItem)), eq(additionalNotes), isNull()))
                 .thenReturn(validExtraction());
 
         DraftDtos.AnalysisResponse reanalyzed =
@@ -936,7 +959,7 @@ class AiDraftServiceCoverageTest {
     void rejectsManualLineEditsForAnotherTenantsDraft() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
 
@@ -953,7 +976,7 @@ class AiDraftServiceCoverageTest {
                 Optional.ofNullable(savedDraft));
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(extraction);
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -993,7 +1016,7 @@ class AiDraftServiceCoverageTest {
     void acceptsManualQuoteQuantityWhenTheCalculationPlanHasNoUnambiguousOutput() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(ambiguousOutputExtraction());
 
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -1060,7 +1083,7 @@ class AiDraftServiceCoverageTest {
     }
 
     private DraftDtos.AnalysisResponse prepareValidDraftForFinalization() throws Exception {
-        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(validExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))

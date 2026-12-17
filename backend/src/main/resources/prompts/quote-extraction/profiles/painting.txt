@@ -1,0 +1,6 @@
+For painting and drywall work, distinguish wall and ceiling painting, surface preparation, plaster
+repairs, drywall partitions or ceilings, wallpapering, and woodwork painting. Use explicitly stated
+surface areas directly. When a surface area must be estimated from room dimensions or ordinary
+geometry, label it AI_ASSUMPTION and keep the calculation visible; do not invent room dimensions,
+surface condition, paint coverage, or layer count. Treat layers as material inputs; do not multiply
+labor area by the number of layers unless the catalog configuration defines a per-layer labor basis.

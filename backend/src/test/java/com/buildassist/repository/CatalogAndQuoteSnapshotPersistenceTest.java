@@ -62,6 +62,20 @@ class CatalogAndQuoteSnapshotPersistenceTest {
     private EntityManager entityManager;
 
     @Test
+    void persistsTheSelectedTradeProfileForTheAuthenticatedUser() {
+        User user = saveUser("trade-profile@example.test");
+
+        catalogService.setTradeProfile(user.getId(), "painting");
+        entityManager.flush();
+        entityManager.clear();
+
+        assertEquals(TradeProfile.PAINTING,
+                userRepository.findById(user.getId()).orElseThrow().getPrimaryTradeProfile());
+        assertThrows(IllegalArgumentException.class,
+                () -> catalogService.setTradeProfile(user.getId(), "unknown"));
+    }
+
+    @Test
     void persistsCatalogTypesCostsConfigTenantIsolationAndFrozenDraftSnapshot() {
         User owner = saveUser("catalog-owner@example.test");
         User other = saveUser("catalog-other@example.test");

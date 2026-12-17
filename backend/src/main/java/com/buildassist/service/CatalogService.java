@@ -5,6 +5,7 @@ import com.buildassist.dto.CatalogDtos.CatalogItemResponse;
 import com.buildassist.dto.CatalogDtos.CreateCatalogItemRequest;
 import com.buildassist.dto.CatalogDtos.UpdateCatalogItemRequest;
 import com.buildassist.model.CatalogItem;
+import com.buildassist.model.TradeProfile;
 import com.buildassist.model.User;
 import com.buildassist.repository.CatalogItemRepository;
 import com.buildassist.repository.UserRepository;
@@ -41,6 +42,14 @@ public class CatalogService {
                 .stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional
+    public void setTradeProfile(Long userId, String tradeProfileId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("A felhasználó nem található."));
+        user.setPrimaryTradeProfile(TradeProfile.fromId(tradeProfileId));
+        userRepository.save(user);
     }
 
     @Transactional

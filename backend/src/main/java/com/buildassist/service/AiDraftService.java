@@ -24,6 +24,7 @@ public class AiDraftService {
 
     private final EmailRepository emailRepository;
     private final CatalogItemRepository catalogItemRepository;
+    private final UserRepository userRepository;
     private final CompanyProfileRepository companyProfileRepository;
     private final EmailDraftRepository emailDraftRepository;
     private final ObjectMapper objectMapper;
@@ -41,6 +42,7 @@ public class AiDraftService {
     public AiDraftService(
             EmailRepository emailRepository,
             CatalogItemRepository catalogItemRepository,
+            UserRepository userRepository,
             CompanyProfileRepository companyProfileRepository,
             EmailDraftRepository emailDraftRepository,
             ObjectMapper objectMapper,
@@ -55,6 +57,7 @@ public class AiDraftService {
             QuoteSetupValidationService quoteSetupValidationService) {
         this.emailRepository = emailRepository;
         this.catalogItemRepository = catalogItemRepository;
+        this.userRepository = userRepository;
         this.companyProfileRepository = companyProfileRepository;
         this.emailDraftRepository = emailDraftRepository;
         this.objectMapper = objectMapper;
@@ -98,6 +101,9 @@ public class AiDraftService {
     @Transactional
     public DraftDtos.AnalysisResponse analyzeEmail(Long emailId, Long userId, String additionalNotes) {
         List<CatalogItem> catalogItems = quoteSetupValidationService.catalogItemsForAnalysis(userId);
+        TradeProfile tradeProfile = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("A felhasználó nem található."))
+                .getPrimaryTradeProfile();
         Email email = emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
                 .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található, vagy nincs hozzáférésed."));
@@ -109,7 +115,7 @@ public class AiDraftService {
         DraftQuoteSnapshot previousSnapshot = previousDraftHasSnapshot
                 ? requiredSnapshot(previousDraft) : null;
         String normalizedNotes = normalizeOptional(additionalNotes);
-        var extraction = aiQuoteExtractionService.extract(email, catalogItems, normalizedNotes);
+        var extraction = aiQuoteExtractionService.extract(email, catalogItems, normalizedNotes, tradeProfile);
         if (!extraction.constructionQuoteRequest()) {
             String message = extraction.message() == null || extraction.message().isBlank()
                     ? "Ez a szöveg nem építőipari ajánlatkérés."

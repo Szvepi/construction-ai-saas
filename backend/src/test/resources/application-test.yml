@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/mira_test?currentSchema=mira_test_ai_classification_v3,public
+    url: jdbc:postgresql://localhost:5432/mira_test?currentSchema=mira_test_ai_current,public
     username: ${TEST_DATABASE_USERNAME}
     password: ${TEST_DATABASE_PASSWORD}
     hikari:
@@ -15,11 +15,11 @@ spring:
       ddl-auto: validate
     properties:
       hibernate:
-        default_schema: mira_test_ai_classification_v3
+        default_schema: mira_test_ai_current
   flyway:
-    schemas: mira_test_ai_classification_v3
-    default-schema: mira_test_ai_classification_v3
-    init-sql: SET search_path TO mira_test_ai_classification_v3, public
+    schemas: mira_test_ai_current
+    default-schema: mira_test_ai_current
+    init-sql: SET search_path TO mira_test_ai_current, public
 app:
   gmail:
     sync-enabled: false

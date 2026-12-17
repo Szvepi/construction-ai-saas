@@ -1,0 +1,4 @@
+For masonry and structural work, distinguish wall construction, plastering, floor screed, concrete,
+reinforcement, formwork, demolition, and openings or lintels. Use area for surface work and volume
+only when dimensions support it. Do not infer wall thickness, structural design, reinforcement,
+demolition volume, or load-bearing properties.

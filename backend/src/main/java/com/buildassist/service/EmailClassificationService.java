@@ -37,6 +37,7 @@ public class EmailClassificationService {
     private final EmailRepository emails;
     private final GmailConnectionRepository connections;
     private final EmailClassificationModel model;
+    private final String classificationPrompt;
     private final EmailClassificationBudgetService budgets;
     private final AppProperties.EmailClassification properties;
     private final ObjectMapper objectMapper;
@@ -50,6 +51,7 @@ public class EmailClassificationService {
             EmailRepository emails,
             GmailConnectionRepository connections,
             EmailClassificationModel model,
+            EmailClassificationPrompt prompt,
             EmailClassificationBudgetService budgets,
             AppProperties appProperties,
             ObjectMapper objectMapper,
@@ -60,6 +62,7 @@ public class EmailClassificationService {
         this.emails = emails;
         this.connections = connections;
         this.model = model;
+        this.classificationPrompt = prompt.systemPrompt();
         this.budgets = budgets;
         this.properties = appProperties.getEmailClassification();
         this.gmailEnabled = appProperties.getGmail().isEnabled();
@@ -355,7 +358,7 @@ public class EmailClassificationService {
         String baseContext = objectMapper.writeValueAsString(base);
         int inputLimit = properties.getMaxInputTokens();
         int bodyBudget = Math.max(0,
-                inputLimit - OpenAiTokenCounter.count(SpringAiEmailClassificationModel.EMAIL_CLASSIFY_PROMPT)
+                inputLimit - OpenAiTokenCounter.count(classificationPrompt)
                         - OpenAiTokenCounter.count(baseContext) - 16);
         String body = EmailModelInputPreparer.prepare(email.body(), bodyBudget);
 
@@ -363,7 +366,7 @@ public class EmailClassificationService {
             String context = objectMapper.writeValueAsString(new ModelInput(
                     base.subject(), base.from(), base.metadata(), body));
             int tokens = OpenAiTokenCounter.count(
-                    SpringAiEmailClassificationModel.EMAIL_CLASSIFY_PROMPT + "\n" + context) + 8;
+                    classificationPrompt + "\n" + context) + 8;
             if (tokens <= inputLimit) {
                 return new PreparedModelInput(context, tokens);
             }

@@ -1,0 +1,4 @@
+For paving and earthworks, distinguish excavation and ground preparation, compacted base layers,
+bedding, edging, paving installation, and removal or disposal. Use area for surface-based work,
+length for edging, and volume only when the required dimensions are stated or explicitly estimated
+as AI_ASSUMPTION. Do not invent layer thickness, excavation depth, or waste volume.

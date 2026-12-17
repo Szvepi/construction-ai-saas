@@ -454,6 +454,11 @@ export default function CatalogSettingsPage() {
 
         let createdCount = 0;
         try {
+            await apiFetch("/api/catalog/trade-profile", {
+                method: "PUT",
+                body: {tradeProfile: presetType},
+            });
+
             for (const item of preset.items) {
                 await apiFetch("/api/catalog", {
                     method: "POST",
