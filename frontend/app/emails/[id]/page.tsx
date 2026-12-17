@@ -207,7 +207,7 @@ export default function EmailDetailPage() {
                                     </div>
                                     <a
                                         href={pdfPreview.url}
-                                        download={`arajanlat-${pdfPreview.draftId}.pdf`}
+                                        download="MIRA-ajanlat.pdf"
                                         className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                                     >
                                         PDF letöltése

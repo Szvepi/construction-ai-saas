@@ -1061,7 +1061,7 @@ class AiDraftServiceCoverageTest {
         assertEquals(EmailDraft.DraftStatus.SENT, savedDraft.getStatus());
         assertTrue(savedDraft.getSentAt() != null);
         verify(quoteEmailDeliveryService, times(1)).sendQuote(
-                eq(email), any(byte[].class), eq("arajanlat-" + DRAFT_ID + ".pdf"),
+                eq(email), any(byte[].class), eq("MIRA-ajanlat.pdf"),
                 eq(analysis.clientName()), any());
     }
 

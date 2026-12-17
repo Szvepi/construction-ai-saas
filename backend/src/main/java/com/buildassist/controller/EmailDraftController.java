@@ -150,7 +150,7 @@ public class EmailDraftController {
     public ResponseEntity<byte[]> previewPdf(@PathVariable Long draftId) {
         byte[] pdf = aiDraftService.generatePdf(draftId, SecurityUtils.currentUserId());
         return ResponseEntity.ok()
-            .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"arajanlat-" + draftId + ".pdf\"")
+            .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"MIRA-ajanlat.pdf\"")
             .cacheControl(CacheControl.noStore())
             .contentType(MediaType.APPLICATION_PDF)
             .body(pdf);

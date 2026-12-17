@@ -1395,7 +1395,7 @@ public class AiDraftService {
             CompanyProfile profile = companyProfileRepository.findByUserId(userId).orElse(null);
             byte[] pdf = quotePdfService.render(body);
             quoteEmailDeliveryService.sendQuote(
-                    draft.getEmail(), pdf, "arajanlat-" + draftId + ".pdf", draft.getClientName(), profile);
+                    draft.getEmail(), pdf, "MIRA-ajanlat.pdf", draft.getClientName(), profile);
         } catch (Exception exception) {
             throw new IllegalStateException("Failed to send quote email with PDF attachment.", exception);
         }
