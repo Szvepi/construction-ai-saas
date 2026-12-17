@@ -5,15 +5,15 @@ import {useRouter} from "next/navigation";
 import {ApiError, apiFetch, apiFetchBlob} from "@/lib/api";
 import type {
     AnalysisResponse,
+    CalculationStatus,
+    CatalogItem,
+    ClarificationAction,
     CoverageResponse,
     CoverageStatus,
     CoverageWarning,
     CoverageWorkItem,
-    CatalogItem,
-    ClarificationAction,
     DraftLineItem,
     DraftQuoteSnapshot,
-    CalculationStatus,
     EmailDetail,
     GenerateDraftResponse,
     QuoteSetupStatus,
@@ -59,13 +59,13 @@ function hasSupportedCatalogUnit(unit: string): boolean {
 }
 
 export function DraftPanel({
-    emailId,
-    email,
-    onSent,
-    onDirtyChange,
-    onPdfPreviewChange,
-    onProgressChange,
-}: Props) {
+                               emailId,
+                               email,
+                               onSent,
+                               onDirtyChange,
+                               onPdfPreviewChange,
+                               onProgressChange,
+                           }: Props) {
     const router = useRouter();
     const [draftId, setDraftId] = useState<number | null>(null);
     const [clientName, setClientName] = useState("");
@@ -144,10 +144,32 @@ export function DraftPanel({
         () => new Set(coverageItems.filter((work) => work.status === "EXCLUDED").map((work) => work.workId)),
         [coverageItems],
     );
+    const displayedQuoteLineIds = useMemo(
+        () => new Set(lineItems.map((item) => item.lineItemId)
+            .filter((lineItemId): lineItemId is string => Boolean(lineItemId))),
+        [lineItems],
+    );
+    const coverageItemsForReview = useMemo(() => coverageItems.filter((work) => {
+        if (work.status === "EXCLUDED" || work.status === "MISSING"
+            || (work.status === "NEEDS_REVIEW" && work.userConfirmed)) {
+            return true;
+        }
+        if (work.recognitionStatus !== "MAPPED") {
+            return true;
+        }
+        const snapshotWork = quoteSnapshot?.workItems.find((item) => item.workId === work.workId);
+        if (snapshotWork?.clarificationQuestions.some((question) => question.status !== "ANSWERED")) {
+            return true;
+        }
+        return !quoteSnapshot?.lineItems.some((line) =>
+            line.workId === work.workId && displayedQuoteLineIds.has(line.lineItemId));
+    }), [coverageItems, displayedQuoteLineIds, quoteSnapshot]);
     const openClarificationCount = (quoteSnapshot?.workItems ?? [])
         .filter((work) => !excludedWorkIds.has(work.workId))
         .reduce((count, work) => count + work.clarificationQuestions
             .filter((question) => question.status !== "ANSWERED").length, 0);
+    const hasPendingAiRecommendations = Boolean(quoteSnapshot?.workItems.some((work) =>
+        !work.explicitlyRequested && work.recognitionStatus === "NEEDS_REVIEW"));
 
     function invalidatePreview() {
         setPreviewGenerated(false);
@@ -159,7 +181,7 @@ export function DraftPanel({
     }, [isDirty, onDirtyChange]);
 
     useEffect(() => {
-        const unresolvedWorkCount = coverageItems.filter((work) =>
+        const unresolvedWorkCount = coverageItemsForReview.filter((work) =>
             work.status !== "INCLUDED" && work.status !== "EXCLUDED").length;
         const unacknowledgedWarningCount = coverageWarnings.filter((warning) => !warning.acknowledged).length;
         const quoteReady = Boolean(
@@ -170,6 +192,7 @@ export function DraftPanel({
             && analysisFresh
             && unresolvedWorkCount === 0
             && openClarificationCount === 0
+            && !hasPendingAiRecommendations
             && unacknowledgedWarningCount === 0,
         );
 
@@ -187,8 +210,10 @@ export function DraftPanel({
     }, [
         analysisFresh,
         coverageItems,
+        coverageItemsForReview,
         coverageWarnings,
         draftId,
+        hasPendingAiRecommendations,
         quoteEmailSent,
         openClarificationCount,
         isDirty,
@@ -204,7 +229,9 @@ export function DraftPanel({
         let active = true;
         if (!draftId) {
             setCatalogItems([]);
-            return () => { active = false; };
+            return () => {
+                active = false;
+            };
         }
         apiFetch<CatalogItem[]>("/api/catalog")
             .then((items) => {
@@ -215,7 +242,9 @@ export function DraftPanel({
             .catch((err) => {
                 if (active) setError(err instanceof ApiError ? err.message : "A katalógus betöltése sikertelen.");
             });
-        return () => { active = false; };
+        return () => {
+            active = false;
+        };
     }, [draftId]);
 
     useEffect(() => {
@@ -323,9 +352,29 @@ export function DraftPanel({
     }, [body, draftId, onPdfPreviewChange, pdfUrl, previewGenerated]);
 
     const total = useMemo(
-        () => netQuotePrice,
-        [netQuotePrice],
+        () => isDirty
+            ? lineItems.reduce((sum, item) => sum + (item.subtotal ?? 0), 0)
+            : netQuotePrice,
+        [isDirty, lineItems, netQuotePrice],
     );
+    const displayedVatAmount = useMemo(() => {
+        if (!isDirty) return vatAmount;
+        if (taxRegime === "AAM") return 0;
+        if (taxRegime !== "VAT_REGISTERED" || vatRate == null || !Number.isFinite(vatRate)
+            || vatRate <= 0 || vatRate > 100) {
+            return null;
+        }
+        return lineItems.reduce((sum, item) => item.subtotal == null
+            ? sum
+            : sum + Math.round(item.subtotal * vatRate / 100), 0);
+    }, [isDirty, lineItems, taxRegime, vatAmount, vatRate]);
+    const displayedGrossTotal = useMemo(() => {
+        if (!isDirty) return grossTotal;
+        if (taxRegime === "AAM") return total;
+        return taxRegime === "VAT_REGISTERED" && total != null && displayedVatAmount != null
+            ? total + displayedVatAmount
+            : null;
+    }, [displayedVatAmount, grossTotal, isDirty, taxRegime, total]);
     const hasOpenClarifications = openClarificationCount > 0;
     const isQuoteRequest = email?.category === "QUOTE_REQUEST";
 
@@ -502,7 +551,7 @@ export function DraftPanel({
         setError(null);
         setSaveSuccess(null);
         try {
-            const result = await apiFetch<{additionalNotes: string | null}>(`/api/drafts/notes/${emailId}`, {
+            const result = await apiFetch<{ additionalNotes: string | null }>(`/api/drafts/notes/${emailId}`, {
                 method: "POST",
                 body: {additionalNotes},
             });
@@ -524,7 +573,7 @@ export function DraftPanel({
 
     async function addCatalogLine(
         workId: string, catalogItemId: number, unmappedId: string | null,
-        parameters: {id: string; value: number; unit: string}[]
+        parameters: { id: string; value: number; unit: string }[]
     ) {
         if (!draftId || busyAction !== null) return;
         setBusyAction("save");
@@ -559,8 +608,10 @@ export function DraftPanel({
         setLineItems((current) => {
             const next = [...current];
             const row = {...next[index]};
-            row.quantity = value === "" ? null : Number(value);
-            row.subtotal = null;
+            const quantity = value === "" ? null : Number(value);
+            row.quantity = quantity != null && Number.isFinite(quantity) ? quantity : null;
+            row.subtotal = row.quantity == null
+                ? null : Math.round(row.quantity * Number(row.unitPrice || 0));
             next[index] = row;
             return next;
         });
@@ -572,10 +623,11 @@ export function DraftPanel({
             ? {
                 ...item,
                 unitPrice: Number(value) || 0,
-                priceOverridden: value !== "" && Number(value) !== item.catalogUnitPrice,
-                priceOverrideReason: value !== "" && Number(value) !== item.catalogUnitPrice
+                priceOverridden: value !== "" && (Number(value) || 0) !== item.catalogUnitPrice,
+                priceOverrideReason: value !== "" && (Number(value) || 0) !== item.catalogUnitPrice
                     ? item.priceOverrideReason ?? "" : null,
-                subtotal: null,
+                subtotal: item.quantity == null
+                    ? null : Math.round(Number(item.quantity) * (Number(value) || 0)),
             }
             : item));
     }
@@ -765,7 +817,9 @@ export function DraftPanel({
                 body: {...input, expectedVersion: draftVersion},
             });
             applySavedDraft(data);
-            setSaveSuccess("A kézi ajánlati tétel hozzáadva.");
+            setSaveSuccess(input.workId
+                ? "Az AI-javaslatot felvetted az ajánlatba."
+                : "A kézi ajánlati tétel hozzáadva.");
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
             setError(err instanceof ApiError ? err.message : "A kézi tétel hozzáadása sikertelen.");
@@ -811,6 +865,25 @@ export function DraftPanel({
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
             setError(err instanceof ApiError ? err.message : "Az ajánlati tétel törlése sikertelen.");
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
+    async function deleteAiRecommendation(workId: string) {
+        if (!draftId || draftVersion == null || busyAction !== null) return;
+        setBusyAction("save");
+        setError(null);
+        try {
+            const data = await apiFetch<GenerateDraftResponse>(
+                `/api/drafts/${draftId}/ai-recommendations/${encodeURIComponent(workId)}?expectedVersion=${draftVersion}`,
+                {method: "DELETE"},
+            );
+            applySavedDraft(data);
+            setSaveSuccess("Az AI-javaslatot törölted az ajánlatból.");
+        } catch (err) {
+            setVersionConflict(err instanceof ApiError && err.status === 409);
+            setError(err instanceof ApiError ? err.message : "Az AI-javaslat törlése sikertelen.");
         } finally {
             setBusyAction(null);
         }
@@ -917,7 +990,8 @@ export function DraftPanel({
                 </button>
             )}
 
-            <label className="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800">
+            <label
+                className="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800">
                 Ajánlat címzettje
                 <input type="email" required maxLength={255} value={recipientEmail}
                        onChange={(event) => setRecipientEmail(event.target.value)}
@@ -961,7 +1035,7 @@ export function DraftPanel({
                 clientName={clientName}
                 additionalNotes={additionalNotes}
                 includeAdditionalNotes={includeAdditionalNotes}
-                coverageItems={coverageItems}
+                coverageItems={coverageItemsForReview}
                 coverageWarnings={coverageWarnings}
                 savedCoverageDecisionId={savedCoverageDecisionId}
                 lineItems={lineItems}
@@ -1019,6 +1093,7 @@ export function DraftPanel({
                         onApproveAllAssumptions={approveAllAssumptions}
                         onRejectAssumption={rejectAssumption}
                         onAddManualLine={addManualLine}
+                        onDeleteAiRecommendation={deleteAiRecommendation}
                         onUpdateManualLine={updateManualLine}
                         onDeleteLine={deleteLine}
                     />
@@ -1026,6 +1101,7 @@ export function DraftPanel({
                         draftId={draftId}
                         lineItemCount={lineItems.length}
                         hasOpenClarifications={hasOpenClarifications}
+                        hasPendingAiRecommendations={hasPendingAiRecommendations}
                         previewReviewed={previewReviewed && !isDirty}
                         busyAction={busyAction}
                         isDirty={isDirty}
@@ -1035,8 +1111,8 @@ export function DraftPanel({
                         calculationStatus={calculationStatus}
                         taxRegime={taxRegime ?? "AAM"}
                         vatRate={vatRate}
-                        vatAmount={vatAmount}
-                        grossTotal={grossTotal}
+                        vatAmount={displayedVatAmount}
+                        grossTotal={displayedGrossTotal}
                         taxConfigurationValid={taxConfigurationValid}
                         onSave={save}
                         onPreview={() => preview(true)}
@@ -1048,7 +1124,7 @@ export function DraftPanel({
             {analysisConfirmationOpen && (
                 <ConfirmationDialog
                     title="Új AI-elemzés indítása?"
-                    description="Az új AI-elemzés frissíti a felismert munkákat. A változatlan munkákhoz tartozó, továbbra is érvényes lefedettségi döntések megmaradhatnak; a megváltozott ajánlati sorokat újra ellenőrizni kell."
+                    description="Az új AI-elemzés frissíti a felismert munkákat. A változatlan munkákhoz tartozó, továbbra is érvényes lefedettségi döntések megmaradhatnak. A megváltozott ajánlati sorokat újra ellenőrizni kell."
                     confirmLabel="Folytatás az új elemzéssel"
                     onCancel={() => setAnalysisConfirmationOpen(false)}
                     onConfirm={() => void runAnalysis()}

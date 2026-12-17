@@ -107,6 +107,7 @@ public final class AiQuoteSnapshotBuilder {
             }
             WorkBuild work = createWork(proposal, emailBody, additionalNotes, warnings);
             workBuilds.add(work);
+            boolean aiRecommendation = work.aiRecommendation;
             Map<String, LineBuild> mappedLineBuilds = new LinkedHashMap<>();
             for (AiQuoteDtos.LineProposal lineProposal : proposal.proposedLines()) {
                 requireSafeId(lineProposal.lineRef(), "line_ref");
@@ -114,6 +115,9 @@ public final class AiQuoteSnapshotBuilder {
                     throw new IllegalArgumentException("Az AI-elemzés ismétlődő ajánlatisor-azonosítót tartalmaz.");
                 }
                 work.proposedLineCount++;
+                if (aiRecommendation) {
+                    continue;
+                }
                 if (lineProposal.catalogItemId() == null
                         || !catalogById.containsKey(lineProposal.catalogItemId())) {
                     work.unmappedLineCount++;
@@ -159,7 +163,9 @@ public final class AiQuoteSnapshotBuilder {
                         emailBody, additionalNotes);
                 mappedLineBuilds.put(lineProposal.lineRef(), line);
             }
-            addClarificationQuestions(proposal, work, mappedLineBuilds, warnings);
+            if (!aiRecommendation) {
+                addClarificationQuestions(proposal, work, mappedLineBuilds, warnings);
+            }
         }
 
         for (AiQuoteDtos.UnmappedRequest proposal : extraction.unmappedRequests()) {
@@ -180,6 +186,7 @@ public final class AiQuoteSnapshotBuilder {
                     null,
                     source.evidence(),
                     safeText(proposal.reason()),
+                    false,
                     false,
                     List.of(),
                     List.of(),
@@ -344,6 +351,9 @@ public final class AiQuoteSnapshotBuilder {
                     work.missingParameters,
                     work.unmappedLines,
                     work.clarificationQuestions));
+            if (work.aiRecommendation) {
+                continue;
+            }
             domainWorks.add(new WorkItem(
                     work.workId, work.description, work.requestedQuantity, work.settlementMode));
             for (LineBuild line : work.lineBuilds) {
@@ -380,6 +390,7 @@ public final class AiQuoteSnapshotBuilder {
                 DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, null, workSnapshots, pricedLineSnapshots);
         CalculationStatus status = overallStatus(snapshot, pricing);
         List<String> unmapped = workSnapshots.stream()
+                .filter(work -> !isAiRecommendation(work))
                 .filter(work -> work.recognitionStatus() == WorkRecognitionStatus.UNMAPPED
                         || work.recognitionStatus() == WorkRecognitionStatus.PARTIALLY_MAPPED)
                 .map(DraftQuoteSnapshot.QuoteWorkSnapshot::originalRequest)
@@ -387,6 +398,7 @@ public final class AiQuoteSnapshotBuilder {
         boolean completeEstimate = !snapshot.lineItems().isEmpty()
                 && snapshot.lineItems().stream().anyMatch(DraftQuoteSnapshot.QuoteLineSnapshot::chargeable)
                 && snapshot.workItems().stream()
+                .filter(work -> !isAiRecommendation(work))
                 .allMatch(work -> work.recognitionStatus() == WorkRecognitionStatus.MAPPED)
                 && snapshot.lineItems().stream()
                 .allMatch(line -> hasCalculatedQuantity(line.calculationResult().status()))
@@ -1003,8 +1015,9 @@ public final class AiQuoteSnapshotBuilder {
         }
 
         Quantity requestedQuantity = null;
-        String requestedUnit = canonicalizeSupportedUnit(safeText(proposal.requestedUnit()));
-        if (proposal.requestedQuantity() != null) {
+        String requestedUnit = explicitlyRequested
+                ? canonicalizeSupportedUnit(safeText(proposal.requestedUnit())) : null;
+        if (explicitlyRequested && proposal.requestedQuantity() != null) {
             try {
                 if (requestedUnit == null) {
                     throw new IllegalArgumentException("A kért mennyiség egysége hiányzik.");
@@ -1029,21 +1042,23 @@ public final class AiQuoteSnapshotBuilder {
             }
         }
 
-        SettlementResolution settlement = resolveSettlement(
-                proposal.settlementMode(), proposal.settlementEvidence(), emailBody, additionalNotes);
+        SettlementResolution settlement = explicitlyRequested
+                ? resolveSettlement(proposal.settlementMode(), proposal.settlementEvidence(), emailBody, additionalNotes)
+                : new SettlementResolution(SettlementMode.MATERIAL_AND_LABOR, null);
         if (settlement.issue() != null) {
             workReviewReasons.add(settlement.issue());
             warnings.add(settlement.issue());
         }
-        List<String> assumptions = boundedStrings(proposal.assumptions(), 32);
-        List<String> missing = proposal.missingParameters().stream()
+        List<String> assumptions = explicitlyRequested ? boundedStrings(proposal.assumptions(), 32) : List.of();
+        List<String> missing = explicitlyRequested ? proposal.missingParameters().stream()
                 .filter(Objects::nonNull)
                 .map(this::formatMissingParameter)
                 .filter(Objects::nonNull)
-                .toList();
+                .toList() : List.of();
         return new WorkBuild(idGenerator.newWorkId(), description, source.source(), requestedQuantity,
                 requestedUnit, settlement.mode(), null,
                 source.evidence(), safeText(proposal.explanation()), explicitlyRequested,
+                !explicitlyRequested,
                 assumptions, missing, workReviewReasons);
     }
 
@@ -1266,6 +1281,11 @@ public final class AiQuoteSnapshotBuilder {
         return WorkRecognitionStatus.MAPPED;
     }
 
+    private boolean isAiRecommendation(DraftQuoteSnapshot.QuoteWorkSnapshot work) {
+        return !work.explicitlyRequested()
+                && work.recognitionStatus() == WorkRecognitionStatus.NEEDS_REVIEW;
+    }
+
     private CalculationStatus overallStatus(
             DraftQuoteSnapshot snapshot, CostCalculationResult pricing) {
         if (snapshot.lineItems().stream().anyMatch(line ->
@@ -1280,7 +1300,8 @@ public final class AiQuoteSnapshotBuilder {
                 line.calculationResult().status() == CalculationStatus.NEEDS_REVIEW
                         || line.calculationResult().status() == CalculationStatus.ESTIMATE)
                 || snapshot.workItems().stream().anyMatch(work ->
-                work.recognitionStatus() != WorkRecognitionStatus.MAPPED)) {
+                !isAiRecommendation(work)
+                        && work.recognitionStatus() != WorkRecognitionStatus.MAPPED)) {
             return CalculationStatus.NEEDS_REVIEW;
         }
         if (pricing.pricingStatus() == PricingStatus.INVALID) {
@@ -1465,6 +1486,7 @@ public final class AiQuoteSnapshotBuilder {
         private final String sourceEvidence;
         private final String explanation;
         private final boolean explicitlyRequested;
+        private final boolean aiRecommendation;
         private final List<String> assumptions;
         private final List<String> missingParameters;
         private final List<DraftQuoteSnapshot.ClarificationSnapshot> clarificationQuestions =
@@ -1488,6 +1510,7 @@ public final class AiQuoteSnapshotBuilder {
                 String sourceEvidence,
                 String explanation,
                 boolean explicitlyRequested,
+                boolean aiRecommendation,
                 List<String> assumptions,
                 List<String> missingParameters,
                 List<String> reviewReasons) {
@@ -1501,6 +1524,7 @@ public final class AiQuoteSnapshotBuilder {
             this.sourceEvidence = sourceEvidence;
             this.explanation = explanation;
             this.explicitlyRequested = explicitlyRequested;
+            this.aiRecommendation = aiRecommendation;
             this.assumptions = List.copyOf(assumptions);
             this.missingParameters = List.copyOf(missingParameters);
             this.reviewReasons = List.copyOf(reviewReasons);

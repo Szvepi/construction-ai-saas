@@ -2,6 +2,7 @@ package com.buildassist.service;
 
 import com.buildassist.calculation.CalculationOperation;
 import com.buildassist.calculation.CalculationInput;
+import com.buildassist.calculation.CalculationStatus;
 import com.buildassist.calculation.CatalogCalculationConfig;
 import com.buildassist.calculation.CatalogItemType;
 import com.buildassist.calculation.CatalogParameterConstraint;
@@ -338,6 +339,64 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void clearsMissingInputReviewWhenUserConfirmsItsValue() throws Exception {
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
+                Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(missingCountReviewExtraction());
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
+        List<AiDtos.CalculationParameter> confirmedParameters = original.calculationParameters().stream()
+                .map(parameter -> new AiDtos.CalculationParameter(
+                        parameter.id(), parameter.value(), parameter.unit(), "USER_OVERRIDE", true, false))
+                .toList();
+        AiDtos.DraftLineItem confirmed = new AiDtos.DraftLineItem(
+                original.name(), original.unit(), original.quantity(), original.unitPrice(),
+                original.subtotal(), original.lineItemId(), original.catalogItemId(),
+                original.priceBasis(), original.priceOverridden(), original.priceOverrideReason(),
+                original.catalogUnitPrice(), false, confirmedParameters);
+
+        DraftDtos.GenerateDraftResponse saved = aiDraftService.saveDraft(
+                DRAFT_ID,
+                new DraftDtos.SaveDraftRequest(
+                        analysis.clientName(), List.of(confirmed), null, true, analysis.draftVersion()),
+                USER_ID);
+
+        var savedLine = saved.quoteSnapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.VALID, savedLine.calculationResult().status());
+        assertTrue(savedLine.calculationPlan().reviewReasons().isEmpty());
+        assertTrue(savedLine.assumptions().isEmpty());
+        assertTrue(saved.quoteSnapshot().workItems().getFirst().missingParameters().isEmpty());
+    }
+
+    @Test
+    void persistsApprovalForLineAssumptionsWithoutChangedInputs() throws Exception {
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID)).thenAnswer(invocation ->
+                Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(lineAssumptionReviewExtraction());
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.DraftLineItem original = analysis.lineItems().getFirst();
+        AiDtos.DraftLineItem approved = new AiDtos.DraftLineItem(
+                original.name(), original.unit(), original.quantity(), original.unitPrice(),
+                original.subtotal(), original.lineItemId(), original.catalogItemId(),
+                original.priceBasis(), original.priceOverridden(), original.priceOverrideReason(),
+                original.catalogUnitPrice(), true, original.calculationParameters(),
+                original.userOverrideLine(), original.itemType());
+
+        DraftDtos.GenerateDraftResponse saved = aiDraftService.saveDraft(
+                DRAFT_ID,
+                new DraftDtos.SaveDraftRequest(
+                        analysis.clientName(), List.of(approved), null, true, analysis.draftVersion()),
+                USER_ID);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot savedLine = snapshotService.load(savedDraft).lineItems().getFirst();
+        assertTrue(savedLine.assumptionsApproved());
+        assertEquals(CalculationStatus.VALID, savedLine.calculationResult().status());
+        assertEquals(saved.quoteSnapshot(), snapshotService.load(savedDraft));
+    }
+
+    @Test
     void pdfPreviewRendersOnlyValidatedSnapshotLines() throws Exception {
         when(emailDraftRepository.findById(DRAFT_ID)).thenAnswer(invocation ->
                 Optional.ofNullable(savedDraft));
@@ -523,10 +582,23 @@ class AiDraftServiceCoverageTest {
         DraftQuoteSnapshot.QuoteLineSnapshot line = resolved.quoteSnapshot().lineItems().getFirst();
         assertEquals(DraftQuoteSnapshot.ClarificationStatus.ANSWERED,
                 resolved.quoteSnapshot().workItems().getFirst().clarificationQuestions().getFirst().status());
+        assertTrue(resolved.quoteSnapshot().workItems().getFirst().missingParameters().isEmpty());
+        assertTrue(line.assumptions().isEmpty());
         assertEquals(com.buildassist.calculation.CalculationStatus.VALID,
                 line.calculationResult().status());
         assertEquals(0, new BigDecimal("9").compareTo(line.requiredQuantity().value()));
         assertEquals(0, new BigDecimal("45000").compareTo(resolved.netQuotePrice()));
+
+        DraftDtos.GenerateDraftResponse updated = aiDraftService.resolveClarifications(
+                DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
+                        List.of(new DraftDtos.ClarificationAnswer(
+                                question.clarificationId(),
+                                DraftDtos.ClarificationAction.PROVIDE_VALUE,
+                                new BigDecimal("0.30"))),
+                        resolved.draftVersion()), USER_ID);
+        assertEquals(0, new BigDecimal("13.5").compareTo(
+                updated.quoteSnapshot().lineItems().getFirst().requiredQuantity().value()));
+        assertEquals(0, new BigDecimal("67500").compareTo(updated.netQuotePrice()));
         verify(aiQuoteExtractionService, times(1)).extract(eq(email), eq(List.of(catalogItem)), eq(null));
     }
 
@@ -746,6 +818,50 @@ class AiDraftServiceCoverageTest {
         assertTrue(deleted.quoteSnapshot().lineItems().stream()
                 .noneMatch(line -> line.lineItemId().equals(manual.lineItemId())));
         assertEquals(1, deleted.quoteSnapshot().lineItems().size());
+    }
+
+    @Test
+    void aiRecommendationCanBeAddedAsManualQuoteLineOrDeleted() throws Exception {
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null)))
+                .thenReturn(recommendationExtraction());
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot recommendation = analysis.quoteSnapshot().workItems().stream()
+                .filter(work -> !work.explicitlyRequested())
+                .findFirst().orElseThrow();
+
+        assertEquals(1, analysis.lineItems().size());
+        assertEquals(1, analysis.coverageItems().size());
+        org.springframework.web.server.ResponseStatusException blocked = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> aiDraftService.previewDraft(DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
+                        analysis.clientName(), analysis.lineItems(), null, true,
+                        false, null, analysis.draftVersion()), USER_ID));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, blocked.getStatusCode());
+
+        DraftDtos.GenerateDraftResponse deleted = aiDraftService.deleteAiRecommendation(
+                DRAFT_ID, recommendation.workId(), analysis.draftVersion(), USER_ID);
+        assertTrue(deleted.quoteSnapshot().workItems().stream()
+                .noneMatch(work -> work.workId().equals(recommendation.workId())));
+        assertEquals(1, deleted.lineItems().size());
+
+        DraftDtos.AnalysisResponse addAnalysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot toAdd = addAnalysis.quoteSnapshot().workItems().stream()
+                .filter(work -> !work.explicitlyRequested())
+                .findFirst().orElseThrow();
+        DraftDtos.GenerateDraftResponse added = aiDraftService.addManualLine(
+                DRAFT_ID, new DraftDtos.AddManualLineRequest(
+                        "Kábelezés ellenőrzése", BigDecimal.ONE, "db",
+                        new BigDecimal("2000"), CatalogItemType.LABOR,
+                        toAdd.workId(), addAnalysis.draftVersion()), USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot quotedRecommendation = added.quoteSnapshot().workItems().stream()
+                .filter(work -> work.workId().equals(toAdd.workId()))
+                .findFirst().orElseThrow();
+        assertTrue(quotedRecommendation.explicitlyRequested());
+        assertEquals(InputSource.USER_OVERRIDE, quotedRecommendation.source());
+        assertEquals(2, added.lineItems().size());
+        assertEquals(1, added.coverageItems().size());
     }
 
     @Test
@@ -976,6 +1092,70 @@ class AiDraftServiceCoverageTest {
                 List.of(), List.of());
     }
 
+    private AiQuoteDtos.StructuredExtraction missingCountReviewExtraction() {
+        AiQuoteDtos.StructuredExtraction base = validExtraction();
+        AiQuoteDtos.WorkProposal originalWork = base.workItems().getFirst();
+        AiQuoteDtos.LineProposal originalLine = originalWork.proposedLines().getFirst();
+        String missingReason = "A darabszám nem ismert.";
+        AiQuoteDtos.PlanProposal originalPlan = originalLine.calculationPlan();
+        AiQuoteDtos.LineProposal line = new AiQuoteDtos.LineProposal(
+                originalLine.lineRef(), originalLine.catalogItemId(),
+                new AiQuoteDtos.PlanProposal(
+                        List.of(new AiQuoteDtos.InputProposal(
+                                "count", new BigDecimal("20"), "db", "AI_ASSUMPTION", null)),
+                        originalPlan.steps(), originalPlan.outputReference(), List.of(missingReason)),
+                originalLine.procurementOutputReference(), originalLine.procurementPackageCountReference(),
+                originalLine.explanation(), List.of(missingReason));
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                originalWork.workRef(), originalWork.description(), originalWork.explicitlyRequested(),
+                originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
+                originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
+                originalWork.explanation(), List.of(line),
+                List.of(new AiQuoteDtos.MissingParameter("count", "db", missingReason)),
+                originalWork.assumptions());
+        return new AiQuoteDtos.StructuredExtraction(
+                base.clientName(), List.of(work), base.unmappedRequests(), base.reviewWarnings());
+    }
+
+    private AiQuoteDtos.StructuredExtraction lineAssumptionReviewExtraction() {
+        AiQuoteDtos.StructuredExtraction base = validExtraction();
+        AiQuoteDtos.WorkProposal originalWork = base.workItems().getFirst();
+        AiQuoteDtos.LineProposal originalLine = originalWork.proposedLines().getFirst();
+        String assumption = "A kiegészítő munka szükségességét ellenőrizni kell.";
+        AiQuoteDtos.PlanProposal originalPlan = originalLine.calculationPlan();
+        AiQuoteDtos.LineProposal line = new AiQuoteDtos.LineProposal(
+                originalLine.lineRef(), originalLine.catalogItemId(),
+                new AiQuoteDtos.PlanProposal(
+                        originalPlan.inputs(), originalPlan.steps(), originalPlan.outputReference(),
+                        List.of("AI-javaslat, " + assumption)),
+                originalLine.procurementOutputReference(), originalLine.procurementPackageCountReference(),
+                originalLine.explanation(), List.of(assumption));
+        AiQuoteDtos.WorkProposal work = new AiQuoteDtos.WorkProposal(
+                originalWork.workRef(), originalWork.description(), originalWork.explicitlyRequested(),
+                originalWork.source(), originalWork.sourceEvidence(), originalWork.requestedQuantity(),
+                originalWork.requestedUnit(), originalWork.settlementMode(), originalWork.settlementEvidence(),
+                originalWork.explanation(), List.of(line), originalWork.missingParameters(),
+                originalWork.assumptions());
+        return new AiQuoteDtos.StructuredExtraction(
+                base.clientName(), List.of(work), base.unmappedRequests(), base.reviewWarnings());
+    }
+
+    private AiQuoteDtos.StructuredExtraction recommendationExtraction() {
+        AiQuoteDtos.WorkProposal requestedWork = validExtraction().workItems().getFirst();
+        AiQuoteDtos.LineProposal requestedLine = requestedWork.proposedLines().getFirst();
+        AiQuoteDtos.WorkProposal recommendation = new AiQuoteDtos.WorkProposal(
+                "extra-work", "Kábelezés ellenőrzése", false,
+                "CUSTOMER_EMAIL", "20 konnektort", BigDecimal.ONE, "db",
+                "MATERIAL_AND_LABOR", null, "Az AI kiegészítő munkaként javasolta.",
+                List.of(new AiQuoteDtos.LineProposal(
+                        "extra-line", requestedLine.catalogItemId(), requestedLine.calculationPlan(),
+                        null, null, "A kapcsolódó kábelezés ellenőrzése.", List.of())),
+                List.of(new AiQuoteDtos.MissingParameter("length", "m", "A kábel hossza nincs megadva.")),
+                List.of("A kábel hossza becsült."), List.of());
+        return new AiQuoteDtos.StructuredExtraction(
+                "Teszt Ügyfél", List.of(requestedWork, recommendation), List.of(), List.of());
+    }
+
     private CompanyProfile completeAamProfile() {
         CompanyProfile profile = new CompanyProfile();
         profile.setCompanyName("Minta Kft.");
@@ -1073,7 +1253,7 @@ class AiDraftServiceCoverageTest {
                 originalWork.explanation(),
                 List.of(new AiQuoteDtos.LineProposal(
                         originalLine.lineRef(), catalogItem.getId(), originalLine.calculationPlan(),
-                        null, null, originalLine.explanation(), originalLine.assumptions())),
+                        null, null, originalLine.explanation(), List.of("A rétegvastagság hiányzik."))),
                 originalWork.missingParameters(), originalWork.assumptions(),
                 List.of(new AiQuoteDtos.ClarificationQuestionProposal(
                         originalLine.lineRef(), "thickness",

@@ -39,7 +39,7 @@ export function QuoteSummary({
             </h2>
             {estimate && (
                 <p className="mb-1 text-xs font-medium text-amber-800">
-                    Ellenőrzés és jóváhagyás előtt; nem végleges ajánlati ár.
+                    Ellenőrzés és jóváhagyás előtt, nem végleges ajánlati ár.
                 </p>
             )}
             <p className="text-sm text-slate-700">Nettó: {formatCurrency(netTotal)}</p>
@@ -68,7 +68,11 @@ export function QuoteSummary({
                 <p className="mt-1 max-w-xs text-xs text-amber-800">Állíts be érvényes ÁFA-kulcsot a céges
                     adatoknál.</p>
             )}
-            {stale && <p className="mt-1 text-xs text-amber-800">Mentés után Mira újraszámolja az összegeket.</p>}
+            {stale && (
+                <p className="mt-1 text-xs text-amber-800">
+                    Az összeg az aktuális módosítások előzetes értéke; mentés után véglegesítjük.
+                </p>
+            )}
         </section>
     );
 }

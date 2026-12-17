@@ -328,6 +328,11 @@ public class AiDraftService {
             if (previousWork == null) {
                 throw new IllegalStateException("A kézi ajánlati sorhoz nem található munkafázis.");
             }
+            if (previousWork.source() == InputSource.USER_OVERRIDE) {
+                works.removeIf(work -> isAiRecommendation(work)
+                        && work.originalRequest().trim()
+                        .equalsIgnoreCase(previousWork.originalRequest().trim()));
+            }
 
             QuoteWorkSnapshot matchingWork = findMatchingAnalyzedWork(previousWork, works);
             String targetWorkId;
@@ -428,11 +433,6 @@ public class AiDraftService {
             if (!answeredTargets.add(questionWork.workId() + "|" + targetKey)) {
                 throw new IllegalArgumentException("Ugyanahhoz a munkához egy paraméterre csak egy válasz adható meg.");
             }
-            if (question.status() == DraftQuoteSnapshot.ClarificationStatus.ANSWERED) {
-                throw new org.springframework.web.server.ResponseStatusException(
-                        org.springframework.http.HttpStatus.CONFLICT,
-                        "A pontosító kérdés már meg lett válaszolva.");
-            }
             List<DraftQuoteSnapshot.ClarificationSnapshot> relatedQuestions =
                     questionWork.clarificationQuestions().stream()
                             .filter(candidate -> sameClarificationTarget(candidate, question))
@@ -496,6 +496,10 @@ public class AiDraftService {
                 throw new IllegalArgumentException("Érvénytelen pontosító művelet.");
             }
 
+            String resolvedReason = missingParameterReason(questionWork, question.parameterId());
+            if (resolvedReason == null) {
+                resolvedReason = question.question();
+            }
             for (QuoteLineSnapshot line : targetLines) {
                 List<CalculationParameter> parameters = line.calculationPlan().inputs().stream()
                         .map(input -> new CalculationParameter(
@@ -510,7 +514,8 @@ public class AiDraftService {
                                 input.approved(),
                                 "USER_REJECTED_ASSUMPTION".equals(input.evidence())))
                         .toList();
-                QuoteLineSnapshot editedLine = lineEditor.apply(line, parameters, approveAssumptions);
+                QuoteLineSnapshot editedLine = lineEditor.applyClarification(
+                        line, parameters, approveAssumptions, question.parameterId(), resolvedReason);
                 int lineIndex = updatedLines.indexOf(line);
                 updatedLines.set(lineIndex, editedLine);
             }
@@ -1070,6 +1075,7 @@ public class AiDraftService {
         requireExpectedVersion(draft, request.expectedVersion());
         DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
         QuoteWorkSnapshot work;
+        String aiRecommendationWorkId = null;
         List<QuoteWorkSnapshot> works = new ArrayList<>(snapshot.workItems());
         if (request.workId() == null || request.workId().isBlank()) {
             String workId = new com.buildassist.calculation.QuoteIdGenerator().newWorkId();
@@ -1080,14 +1086,39 @@ public class AiDraftService {
                     true, List.of(), List.of(), List.of());
             works.add(work);
         } else {
-            work = works.stream().filter(item -> item.workId().equals(request.workId()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("A kapcsolódó munkafázis nem található."));
+            int workIndex = -1;
+            for (int index = 0; index < works.size(); index++) {
+                if (works.get(index).workId().equals(request.workId())) {
+                    workIndex = index;
+                    break;
+                }
+            }
+            if (workIndex < 0) {
+                throw new IllegalArgumentException("A kapcsolódó munkafázis nem található.");
+            }
+            work = works.get(workIndex);
+            if (isAiRecommendation(work)) {
+                aiRecommendationWorkId = work.workId();
+                work = new QuoteWorkSnapshot(
+                        work.workId(), request.name().trim(), InputSource.USER_OVERRIDE,
+                        new Quantity(request.quantity(), QuantityUnit.fromCode(request.unit())),
+                        request.unit(), work.settlementMode(), WorkRecognitionStatus.MAPPED,
+                        null, null, "AI-javaslatként felvetted az ajánlatba.",
+                        true, List.of(), List.of(), List.of());
+                works.set(workIndex, work);
+            }
         }
         QuoteLineSnapshot line = createManualLine(
                 new com.buildassist.calculation.QuoteIdGenerator().newLineItemId(),
                 work, request.name(), request.quantity(), request.unit(),
                 request.netUnitPrice(), request.itemType());
-        List<QuoteLineSnapshot> lines = new ArrayList<>(snapshot.lineItems());
+        List<QuoteLineSnapshot> lines = new ArrayList<>();
+        for (QuoteLineSnapshot existingLine : snapshot.lineItems()) {
+            if (aiRecommendationWorkId == null
+                    || !aiRecommendationWorkId.equals(existingLine.workId())) {
+                lines.add(existingLine);
+            }
+        }
         lines.add(line);
         persistSnapshotEdit(draft, snapshot, works, lines);
         emailDraftRepository.flush();
@@ -1167,6 +1198,31 @@ public class AiDraftService {
         persistSnapshotEdit(draft, snapshot, works, lines);
         List<CoverageDecision> decisions = quoteCoverageService.readDecisions(draft.getCoverageDecisionsJson());
         decisions.removeIf(decision -> decision.issueId().equals(line.workId()));
+        draft.setCoverageDecisionsJson(writeJson(decisions));
+        emailDraftRepository.flush();
+        return toResponse(draft, userId);
+    }
+
+    @Transactional
+    public DraftDtos.GenerateDraftResponse deleteAiRecommendation(
+            Long draftId, String workId, Long expectedVersion, Long userId) {
+        EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
+        requireExpectedVersion(draft, expectedVersion);
+        DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
+        QuoteWorkSnapshot recommendation = snapshot.workItems().stream()
+                .filter(work -> work.workId().equals(workId))
+                .filter(this::isAiRecommendation)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Az AI-ajánlás nem található."));
+        List<QuoteWorkSnapshot> works = snapshot.workItems().stream()
+                .filter(work -> !work.workId().equals(recommendation.workId()))
+                .toList();
+        List<QuoteLineSnapshot> lines = snapshot.lineItems().stream()
+                .filter(line -> !line.workId().equals(recommendation.workId()))
+                .toList();
+        persistSnapshotEdit(draft, snapshot, works, lines);
+        List<CoverageDecision> decisions = quoteCoverageService.readDecisions(draft.getCoverageDecisionsJson());
+        decisions.removeIf(decision -> decision.issueId().equals(recommendation.workId()));
         draft.setCoverageDecisionsJson(writeJson(decisions));
         emailDraftRepository.flush();
         return toResponse(draft, userId);
@@ -1461,6 +1517,8 @@ public class AiDraftService {
         }
         Map<String, DraftLineItem> expectedById = new HashMap<>();
         expected.forEach(item -> expectedById.put(item.lineItemId(), item));
+        Map<String, QuoteWorkSnapshot> worksById = new HashMap<>();
+        snapshot.workItems().forEach(work -> worksById.put(work.workId(), work));
         Set<String> seen = new HashSet<>();
         Map<String, DraftLineItem> submittedItems = new HashMap<>();
 
@@ -1512,11 +1570,32 @@ public class AiDraftService {
             }
             QuoteLineSnapshot editedLine = line;
             boolean parametersChanged = !sameCalculationParameters(line, submittedItem);
-            if (parametersChanged) {
+            boolean assumptionApprovalChanged =
+                    line.assumptionsApproved() != submittedItem.assumptionsApproved();
+            if (parametersChanged || assumptionApprovalChanged) {
                 editedLine = lineEditor.apply(
                         line, submittedItem.calculationParameters(), submittedItem.assumptionsApproved());
                 if (editedLine != line) {
                     changed = true;
+                }
+            }
+            QuoteWorkSnapshot work = worksById.get(line.workId());
+            if (work != null && editedLine.calculationPlan() != null) {
+                for (CalculationInput input : editedLine.calculationPlan().inputs()) {
+                    String resolvedReason = missingParameterReason(work, input.id());
+                    boolean hasResolvedValue = submittedItem.calculationParameters().stream()
+                            .filter(parameter -> Objects.equals(parameter.id(), input.id()))
+                            .anyMatch(parameter -> parameter.value() != null
+                                    && (!InputSource.AI_ASSUMPTION.name().equals(parameter.source())
+                                    || parameter.approved() || submittedItem.assumptionsApproved()));
+                    if (resolvedReason == null || !hasResolvedValue) {
+                        continue;
+                    }
+                    QuoteLineSnapshot resolvedLine = lineEditor.applyClarification(
+                            editedLine, submittedItem.calculationParameters(),
+                            submittedItem.assumptionsApproved(), input.id(), resolvedReason);
+                    changed |= !resolvedLine.equals(editedLine);
+                    editedLine = resolvedLine;
                 }
             }
             Quantity storedOverride = editedLine.userOverrideQuantity();
@@ -1606,16 +1685,58 @@ public class AiDraftService {
                                                 question.clarificationId(), question.lineItemId(),
                                                 question.parameterId(), question.unit(), question.question(), status);
                             }).toList();
+            List<String> missingParameters = work.missingParameters().stream()
+                    .filter(missing -> questions.stream().noneMatch(question ->
+                            question.status() == DraftQuoteSnapshot.ClarificationStatus.ANSWERED
+                                    && isMissingParameterFor(missing, question.parameterId())))
+                    .filter(missing -> !isMissingParameterResolved(work, missing, linesById))
+                    .toList();
             return questions.equals(work.clarificationQuestions())
+                    && missingParameters.equals(work.missingParameters())
                     ? work
                     : new QuoteWorkSnapshot(
                             work.workId(), work.originalRequest(), work.source(),
                             work.customerRequestedQuantity(), work.customerRequestedUnit(),
                             work.settlementMode(), work.recognitionStatus(),
                             work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
-                            work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
+                            work.explicitlyRequested(), work.assumptions(), missingParameters,
                             work.unmappedLines(), questions);
         }).toList();
+    }
+
+    private boolean isMissingParameterResolved(
+            QuoteWorkSnapshot work, String missing, Map<String, QuoteLineSnapshot> linesById) {
+        List<QuoteLineSnapshot> matchingLines = linesById.values().stream()
+                .filter(line -> Objects.equals(line.workId(), work.workId()))
+                .filter(line -> line.calculationPlan() != null)
+                .filter(line -> line.calculationPlan().inputs().stream()
+                        .anyMatch(input -> isMissingParameterFor(missing, input.id())))
+                .toList();
+        return !matchingLines.isEmpty() && matchingLines.stream().allMatch(line ->
+                line.calculationPlan().inputs().stream()
+                        .filter(input -> isMissingParameterFor(missing, input.id()))
+                        .anyMatch(input -> input.value() != null));
+    }
+
+    private String missingParameterReason(QuoteWorkSnapshot work, String parameterId) {
+        return work.missingParameters().stream()
+                .filter(missing -> isMissingParameterFor(missing, parameterId))
+                .map(missing -> {
+                    int separator = missing.indexOf(": ");
+                    return separator < 0 ? null : missing.substring(separator + 2).trim();
+                })
+                .filter(reason -> reason != null && !reason.isBlank())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean isMissingParameterFor(String missing, String parameterId) {
+        if (missing == null || parameterId == null || parameterId.isBlank()) {
+            return false;
+        }
+        return missing.equals(parameterId)
+                || missing.startsWith(parameterId + " (")
+                || missing.startsWith(parameterId + ":");
     }
 
     private boolean sameClarificationTarget(
@@ -1639,9 +1760,26 @@ public class AiDraftService {
         Set<String> excludedWorks = excludedWorkIds(draft);
         return snapshot.workItems().stream()
                 .filter(work -> !excludedWorks.contains(work.workId()))
+                .filter(work -> !isAiRecommendation(work))
                 .flatMap(work -> work.clarificationQuestions().stream())
                 .anyMatch(question -> question.status()
                         != DraftQuoteSnapshot.ClarificationStatus.ANSWERED);
+    }
+
+    private boolean hasAiRecommendations(DraftQuoteSnapshot snapshot) {
+        return snapshot.workItems().stream().anyMatch(this::isAiRecommendation);
+    }
+
+    private boolean isAiRecommendation(QuoteWorkSnapshot work) {
+        return !work.explicitlyRequested()
+                && work.recognitionStatus() == WorkRecognitionStatus.NEEDS_REVIEW;
+    }
+
+    private Set<String> aiRecommendationWorkIds(DraftQuoteSnapshot snapshot) {
+        return snapshot.workItems().stream()
+                .filter(this::isAiRecommendation)
+                .map(QuoteWorkSnapshot::workId)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private QuoteLineSnapshot copyWithEdits(
@@ -1736,8 +1874,10 @@ public class AiDraftService {
     private List<DraftLineItem> lineItems(
             DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
         Set<String> excludedWorks = excludedWorkIds(draft);
+        Set<String> aiRecommendationWorks = aiRecommendationWorkIds(snapshot);
         return snapshot.lineItems().stream()
                 .filter(line -> !excludedWorks.contains(line.workId()))
+                .filter(line -> !aiRecommendationWorks.contains(line.workId()))
                 .filter(QuoteLineSnapshot::chargeable)
                 .filter(line -> line.catalogItem() != null)
                 .map(line -> {
@@ -1793,8 +1933,10 @@ public class AiDraftService {
 
     private CalculationStatus overallStatus(DraftQuoteSnapshot snapshot, EmailDraft draft) {
         Set<String> excluded = new HashSet<>(excludedWorkIds(draft));
+        Set<String> aiRecommendations = aiRecommendationWorkIds(snapshot);
         List<QuoteLineSnapshot> lines = snapshot.lineItems().stream()
-                .filter(line -> !excluded.contains(line.workId()))
+                .filter(line -> !excluded.contains(line.workId())
+                        && !aiRecommendations.contains(line.workId()))
                 .toList();
         if (lines.stream().anyMatch(line ->
                 line.calculationResult().status() == CalculationStatus.INVALID)) {
@@ -1811,6 +1953,7 @@ public class AiDraftService {
         }
         if (snapshot.workItems().stream()
                 .filter(work -> !excluded.contains(work.workId()))
+                .filter(work -> !isAiRecommendation(work))
                 .anyMatch(work -> work.recognitionStatus() != WorkRecognitionStatus.MAPPED)) {
             return CalculationStatus.NEEDS_REVIEW;
         }
@@ -1824,13 +1967,16 @@ public class AiDraftService {
 
     private BigDecimal netQuotePrice(DraftQuoteSnapshot snapshot, EmailDraft draft) {
         Set<String> excluded = new HashSet<>(excludedWorkIds(draft));
+        Set<String> aiRecommendations = aiRecommendationWorkIds(snapshot);
         List<QuoteLineSnapshot> includedLines = snapshot.lineItems().stream()
-                .filter(line -> !excluded.contains(line.workId()))
+                .filter(line -> !excluded.contains(line.workId())
+                        && !aiRecommendations.contains(line.workId()))
                 .toList();
         boolean completeEstimate = !includedLines.isEmpty()
                 && includedLines.stream().anyMatch(QuoteLineSnapshot::chargeable)
                 && snapshot.workItems().stream()
                 .filter(work -> !excluded.contains(work.workId()))
+                .filter(work -> !isAiRecommendation(work))
                 .allMatch(work -> work.recognitionStatus() == WorkRecognitionStatus.MAPPED)
                 && includedLines.stream().allMatch(line ->
                 line.calculationResult().status() == CalculationStatus.VALID
@@ -1854,6 +2000,11 @@ public class AiDraftService {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.CONFLICT,
                     "A még nyitott pontosító kérdések vagy szükséges helyszíni felmérések lezárása előtt az ajánlat nem véglegesíthető.");
+        }
+        if (hasAiRecommendations(snapshot)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "Az AI-ajánlásokat vedd fel az ajánlatba vagy töröld, mielőtt véglegesíted.");
         }
         if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
             for (QuoteLineSnapshot line : snapshot.lineItems()) {

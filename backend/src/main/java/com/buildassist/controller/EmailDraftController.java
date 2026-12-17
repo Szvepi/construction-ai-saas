@@ -97,6 +97,15 @@ public class EmailDraftController {
                 draftId, request, SecurityUtils.currentUserId()));
     }
 
+    @DeleteMapping("/{draftId}/ai-recommendations/{workId}")
+    public ResponseEntity<DraftDtos.GenerateDraftResponse> deleteAiRecommendation(
+            @PathVariable Long draftId,
+            @PathVariable String workId,
+            @RequestParam Long expectedVersion) {
+        return ResponseEntity.ok(aiDraftService.deleteAiRecommendation(
+                draftId, workId, expectedVersion, SecurityUtils.currentUserId()));
+    }
+
     @PutMapping("/{draftId}/manual-lines/{lineItemId}")
     public ResponseEntity<DraftDtos.GenerateDraftResponse> updateManualLine(
             @PathVariable Long draftId,

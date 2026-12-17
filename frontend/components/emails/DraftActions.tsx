@@ -8,6 +8,7 @@ type Props = {
     draftId: number | null;
     lineItemCount: number;
     hasOpenClarifications: boolean;
+    hasPendingAiRecommendations: boolean;
     previewReviewed: boolean;
     busyAction: DraftAction;
     isDirty: boolean;
@@ -29,6 +30,7 @@ export function DraftActions({
                                  draftId,
                                  lineItemCount,
                                  hasOpenClarifications,
+                                 hasPendingAiRecommendations,
                                  previewReviewed,
                                  busyAction,
                                  isDirty,
@@ -55,7 +57,7 @@ export function DraftActions({
                     <p role="status" className="text-xs text-slate-600">
                         {previewReviewed
                             ? "A PDF-előnézetet megtekintetted."
-                            : "A PDF-előnézet opcionális; még nem tekintetted át. Küldéskor az aktuális ajánlatból készül a PDF."}
+                            : "A PDF-előnézet opcionális, még nem tekintetted át. Küldéskor az aktuális ajánlatból készül a PDF."}
                     </p>
                 )}
                 {hasOpenClarifications && (
@@ -63,27 +65,32 @@ export function DraftActions({
                         A nyitott pontosítások megválaszolása vagy a helyszíni felmérés után készíthető elő az ajánlat.
                     </p>
                 )}
-                 {(isDirty || saveSuccess || !draftId) && (
-                     <div className="min-w-0">
-                         {isDirty ? (
-                             <p role="status" className="flex items-center gap-2 text-sm font-medium text-amber-800">
-                                 <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500"/>
-                                 Nem mentett módosítások
-                             </p>
-                         ) : saveSuccess ? (
-                             <p role="status" className="text-sm font-medium text-emerald-700">{saveSuccess}</p>
-                         ) : (
-                             <p className="text-xs text-slate-500">
-                                 Elemzés után szerkesztheted az ajánlatot.
-                             </p>
-                         )}
-                     </div>
-                 )}
+                {hasPendingAiRecommendations && (
+                    <p role="status" className="text-sm font-medium text-amber-800">
+                        Vedd fel vagy töröld az AI-javaslatokat az ajánlat elküldése előtt.
+                    </p>
+                )}
+                {(isDirty || saveSuccess || !draftId) && (
+                    <div className="min-w-0">
+                        {isDirty ? (
+                            <p role="status" className="flex items-center gap-2 text-sm font-medium text-amber-800">
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500"/>
+                                Nem mentett módosítások
+                            </p>
+                        ) : saveSuccess ? (
+                            <p role="status" className="text-sm font-medium text-emerald-700">{saveSuccess}</p>
+                        ) : (
+                            <p className="text-xs text-slate-500">
+                                Elemzés után szerkesztheted az ajánlatot.
+                            </p>
+                        )}
+                    </div>
+                )}
                 <div
                     className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between xl:justify-end">
                     {draftId && <QuoteSummary
                         netTotal={total}
-                        estimate={(isDirty || calculationStatus !== "VALID") && total !== null}
+                        estimate={calculationStatus !== "VALID" && total !== null}
                         taxRegime={taxRegime}
                         vatRate={vatRate}
                         vatAmount={vatAmount}
@@ -100,7 +107,7 @@ export function DraftActions({
                             variant="secondary"
                             onClick={onPreview}
                             disabled={!draftId || lineItemCount === 0 || busy || !taxConfigurationValid
-                                || hasOpenClarifications}
+                                || hasOpenClarifications || hasPendingAiRecommendations}
                             className="w-full sm:w-auto"
                         >
                             {busyAction === "preview" ? "PDF-előnézet készül…" : "PDF-előnézet"}
@@ -110,7 +117,7 @@ export function DraftActions({
                             variant="secondary"
                             onClick={onSendQuoteEmail}
                             disabled={!draftId || busy || quoteEmailSent || !taxConfigurationValid
-                                || hasOpenClarifications}
+                                || hasOpenClarifications || hasPendingAiRecommendations}
                             className="w-full sm:w-auto"
                         >
                             {busyAction === "finalize"

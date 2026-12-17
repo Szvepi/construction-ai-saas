@@ -95,6 +95,38 @@ class DraftQuoteLineEditorTest {
     }
 
     @Test
+    void providingClarificationResolvesOnlyItsMatchingTextAssumption() {
+        DraftQuoteSnapshot.QuoteLineSnapshot line = missingThicknessLine();
+        String resolvedReason = "A rétegvastagság hiányzik.";
+        CalculationPlan plan = new CalculationPlan(
+                line.calculationPlan().inputs(), line.calculationPlan().steps(),
+                line.calculationPlan().outputReference(),
+                List.of("Hiányzó paraméter: " + resolvedReason,
+                        "AI-javaslat, kivitelezői ellenőrzés szükséges: vastagság"));
+        List<CalculationParameter> parameters = List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.20"), "m", "USER_OVERRIDE", true));
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+
+        DraftQuoteSnapshot.QuoteLineSnapshot resolved = editor.applyClarification(
+                withAssumptions(withPlan(line, plan), List.of(resolvedReason)),
+                parameters, false, "thickness", resolvedReason);
+
+        assertEquals(List.of(), resolved.assumptions());
+        assertEquals(List.of(), resolved.calculationPlan().reviewReasons());
+        assertEquals(CalculationStatus.VALID, resolved.calculationResult().status());
+
+        DraftQuoteSnapshot.QuoteLineSnapshot withIndependentAssumption = editor.applyClarification(
+                withAssumptions(withPlan(line, plan), List.of(
+                        resolvedReason, "A fugázás méretét helyszínen ellenőrizni kell.")),
+                parameters, false, "thickness", resolvedReason);
+
+        assertEquals(List.of("A fugázás méretét helyszínen ellenőrizni kell."),
+                withIndependentAssumption.assumptions());
+        assertEquals(CalculationStatus.ESTIMATE, withIndependentAssumption.calculationResult().status());
+    }
+
+    @Test
     void repairsAnUnambiguousOutputReferenceOnAnExistingDraftWhenValuesAreSaved() {
         DraftQuoteSnapshot.QuoteLineSnapshot line = missingThicknessLine();
         CalculationPlan brokenPlan = new CalculationPlan(
@@ -197,5 +229,17 @@ class DraftQuoteLineEditorTest {
                 line.assumptions(), line.procurementOutputReference(),
                 line.procurementPackageCountReference(), line.manualNetUnitPrice(),
                 line.manualPriceReason(), line.userOverrideLine());
+    }
+
+    private DraftQuoteSnapshot.QuoteLineSnapshot withAssumptions(
+            DraftQuoteSnapshot.QuoteLineSnapshot line, List<String> assumptions) {
+        return new DraftQuoteSnapshot.QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), line.requirements(), line.calculationPlan(), line.calculationResult(),
+                line.requiredQuantity(), line.procurementQuantity(), line.customerChargeQuantity(),
+                line.userOverrideQuantity(), line.assumptionsApproved(), line.approvedFingerprint(),
+                line.explanation(), line.netLineTotal(), line.chargeable(), line.procurementPackageCount(),
+                assumptions, line.procurementOutputReference(), line.procurementPackageCountReference(),
+                line.manualNetUnitPrice(), line.manualPriceReason(), line.userOverrideLine());
     }
 }

@@ -46,6 +46,37 @@ class AiQuoteSnapshotBuilderTest {
     }
 
     @Test
+    void turnsNonRequestedAiWorkIntoAnOptionalRecommendationInsteadOfAQuotedLine() {
+        String email = "A lakás festésére kérek ajánlatot.";
+        CatalogItem catalogItem = item(90L, "Falfestés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.WorkProposal requestedWork = work(
+                "extra-painting", "Radiátorok festése", email,
+                new BigDecimal("4"), "db",
+                List.of(directLine("extra-line", 90L, "area", "4", "m2", email, "m2")));
+        AiQuoteDtos.WorkProposal recommendation = new AiQuoteDtos.WorkProposal(
+                requestedWork.workRef(), requestedWork.description(), false,
+                requestedWork.source(), requestedWork.sourceEvidence(), requestedWork.requestedQuantity(),
+                requestedWork.requestedUnit(), requestedWork.settlementMode(), requestedWork.settlementEvidence(),
+                "Az AI kiegészítő munkaként javasolta.", requestedWork.proposedLines(),
+                List.of(new AiQuoteDtos.MissingParameter("area", "m2", "A felület hiányzik.")),
+                List.of("A felület becsült."), List.of());
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(recommendation), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteWorkSnapshot suggestion = result.snapshot().workItems().getFirst();
+        assertFalse(suggestion.explicitlyRequested());
+        assertEquals(WorkRecognitionStatus.NEEDS_REVIEW, suggestion.recognitionStatus());
+        assertEquals("Radiátorok festése", suggestion.originalRequest());
+        assertNull(suggestion.customerRequestedQuantity());
+        assertNull(suggestion.customerRequestedUnit());
+        assertTrue(suggestion.missingParameters().isEmpty());
+        assertTrue(suggestion.assumptions().isEmpty());
+        assertTrue(result.snapshot().lineItems().isEmpty());
+    }
+
+    @Test
     void verifiesSourceAndNumericEvidenceAcrossDifferentLineBreaks() {
         String email = "Szeretnék 18 m²\r\nfalat festeni.";
         String evidence = "Szeretnék 18 m²\nfalat festeni.";

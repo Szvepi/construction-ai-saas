@@ -1,5 +1,6 @@
 import {useState} from "react";
 import type {CatalogItemType, DraftLineItem, DraftQuoteSnapshot} from "@/lib/types";
+import {parameterLabel} from "@/lib/quoteParameters";
 import {Button} from "@/components/ui/Button";
 import {InfoIcon} from "@/components/ui/InfoIcon";
 
@@ -18,6 +19,7 @@ type Props = {
         name: string; quantity: number; unit: string; netUnitPrice: number;
         itemType: CatalogItemType; workId?: string;
     }) => void;
+    onDeleteAiRecommendation: (workId: string) => void;
     onUpdateManualLine: (lineItemId: string, input: {
         name: string; quantity: number; unit: string; netUnitPrice: number;
         itemType: CatalogItemType;
@@ -56,21 +58,6 @@ function formatQuantity(value: number, unit: string): string {
     return `${value}${formattedUnit ? ` ${formattedUnit}` : ""}`;
 }
 
-function parameterLabel(id: string): string {
-    const labels: Record<string, string> = {
-        thickness: "Rétegvastagság",
-        layerThickness: "Rétegvastagság",
-        height: "Belmagasság",
-        length: "Hosszúság",
-        width: "Szélesség",
-        coats: "Rétegek száma",
-        layers: "Rétegek száma",
-        count: "Darabszám",
-        area: "Terület",
-    };
-    return labels[id] ?? "Kiegészítő méret vagy mennyiség";
-}
-
 export function QuoteLineItemsEditor({
                                          lineItems,
                                          quoteSnapshot,
@@ -83,6 +70,7 @@ export function QuoteLineItemsEditor({
                                          onApproveAllAssumptions,
                                          onRejectAssumption,
                                          onAddManualLine,
+                                         onDeleteAiRecommendation,
                                          onUpdateManualLine,
                                          onDeleteLine,
                                      }: Props) {
@@ -96,6 +84,24 @@ export function QuoteLineItemsEditor({
     const [editingManual, setEditingManual] = useState<{
         id: string; name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType;
     } | null>(null);
+    const [aiRecommendationDrafts, setAiRecommendationDrafts] = useState<Record<string, {
+        name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType;
+    }>>({});
+    const aiRecommendations = quoteSnapshot?.workItems.filter((work) =>
+        !work.explicitlyRequested && work.recognitionStatus === "NEEDS_REVIEW") ?? [];
+
+    function aiRecommendationDraft(workId: string, name: string) {
+        return aiRecommendationDrafts[workId] ?? {
+            name, quantity: "", unit: "", price: "", itemType: "OTHER" as CatalogItemType,
+        };
+    }
+
+    function updateAiRecommendationDraft(
+        workId: string,
+        draft: { name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType },
+    ) {
+        setAiRecommendationDrafts((current) => ({...current, [workId]: draft}));
+    }
 
     return (
         <section
@@ -143,11 +149,15 @@ export function QuoteLineItemsEditor({
                             candidate.lineItemId === item.lineItemId);
                         const work = quoteSnapshot?.workItems.find((candidate) =>
                             candidate.workId === line?.workId);
+                        const lineExplanation = work?.source === "USER_OVERRIDE"
+                        && work.explanation === "AI-javaslatként felvetted az ajánlatba."
+                            ? "Az AI javasolta; te vetted fel az ajánlatba."
+                            : line?.explanation;
                         const status = line?.calculationResult.status;
                         const hasInferredParameters = item.calculationParameters?.some((parameter) =>
                             parameter.source === "AI_INFERENCE") ?? false;
                         const needsApproval = item.calculationParameters?.some((parameter) =>
-                            parameter.source === "AI_ASSUMPTION" && !parameter.rejected)
+                                parameter.source === "AI_ASSUMPTION" && !parameter.rejected)
                             || Boolean(line?.assumptions.length);
                         const inferenceOnly = hasInferredParameters && !needsApproval;
                         const expandedLine = expanded[item.lineItemId ?? String(index)] ?? false;
@@ -159,7 +169,7 @@ export function QuoteLineItemsEditor({
                             <article
                                 id={item.lineItemId ? `quote-line-${item.lineItemId}` : undefined}
                                 key={item.lineItemId ?? index}
-                                     className="rounded-xl border border-slate-200 bg-white p-4">
+                                className="rounded-xl border border-slate-200 bg-white p-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="min-w-0">
                                         <p className="break-words text-base font-semibold text-slate-900">{item.name}</p>
@@ -176,28 +186,30 @@ export function QuoteLineItemsEditor({
                                     <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                                         status === "VALID" ? "bg-emerald-50 text-emerald-800"
                                             : status === "ESTIMATE" ? "bg-amber-50 text-amber-900"
-                                            : status === "INVALID" ? "bg-rose-50 text-rose-800"
-                                                : "bg-amber-50 text-amber-900"
+                                                : status === "INVALID" ? "bg-rose-50 text-rose-800"
+                                                    : "bg-amber-50 text-amber-900"
                                     }`}>
                                         {status === "VALID" ? "Számítás rendben"
                                             : status === "ESTIMATE" ? "Becslés – átnézendő"
-                                            : status === "INVALID" ? "Érvénytelen számítás"
-                                                : status === "NEEDS_INPUT" ? "Adat szükséges"
-                                                    : status === "NEEDS_REVIEW" ? "Ellenőrzés szükséges"
-                                                        : "Ellenőrizendő"}
+                                                : status === "INVALID" ? "Érvénytelen számítás"
+                                                    : status === "NEEDS_INPUT" ? "Adat szükséges"
+                                                        : status === "NEEDS_REVIEW" ? "Ellenőrzés szükséges"
+                                                            : "Ellenőrizendő"}
                                     </span>
                                 </div>
 
-                                {line?.explanation && item.userOverrideLine ? (
-                                    <div role="note" className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700">
-                                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
+                                {lineExplanation && item.userOverrideLine ? (
+                                    <div role="note"
+                                         className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700">
+                                        <span
+                                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
                                             <InfoIcon className="h-4 w-4 text-[10px] text-blue-600"/>
                                         </span>
-                                        <p className="pt-0.5">{line.explanation}</p>
+                                        <p className="pt-0.5">{lineExplanation}</p>
                                     </div>
-                                ) : line?.explanation ? (
+                                ) : lineExplanation ? (
                                     <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                                        {line.explanation}
+                                        {lineExplanation}
                                     </p>
                                 ) : null}
                                 {line?.calculationResult.issues.slice(0, 1).map((issue, issueIndex) => (
@@ -218,16 +230,8 @@ export function QuoteLineItemsEditor({
                                         />
                                         {item.quantity == null && (
                                             <span className="mt-1 block text-amber-800">
-                                                A számított mennyiség nem érhető el; itt kézzel is megadhatod.
+                                                A számított mennyiség nem érhető el. Itt kézzel is megadhatod.
                                             </span>
-                                        )}
-                                        {line?.userOverrideQuantity && (
-                                            <button type="button" className="mt-1 text-xs text-brand-700 underline"
-                                                    disabled={busy}
-                                                    onClick={() => onUpdateQuantity(
-                                                        index, String(line.customerChargeQuantity?.value ?? ""))}>
-                                                Számított mennyiség visszaállítása
-                                            </button>
                                         )}
                                     </label>
                                     <label className="text-xs font-medium text-slate-600">
@@ -265,6 +269,7 @@ export function QuoteLineItemsEditor({
                                     </label>
                                     <div className="text-xs font-medium text-slate-600">
                                         Nettó sorösszeg
+
                                         <p className="mt-2 text-base font-semibold text-slate-900">
                                             {formatCurrency(item.subtotal)}
                                         </p>
@@ -359,9 +364,9 @@ export function QuoteLineItemsEditor({
                                 )}
 
                                 {(item.calculationParameters?.some((parameter) =>
-                                    parameter.source === "AI_ASSUMPTION"
-                                    || parameter.source === "AI_INFERENCE"
-                                    || parameter.value == null)
+                                        parameter.source === "AI_ASSUMPTION"
+                                        || parameter.source === "AI_INFERENCE"
+                                        || parameter.value == null)
                                     || Boolean(line?.assumptions.length)) && (
                                     <div className={`mt-4 rounded-lg border p-3 ${
                                         inferenceOnly
@@ -441,7 +446,7 @@ export function QuoteLineItemsEditor({
                                     </div>
                                 )}
 
-                                {line?.calculationPlan && (
+                                {line?.calculationPlan && line.calculationResult.trace.length > 0 && (
                                     <details className="mt-3 text-xs text-slate-600">
                                         <summary className="cursor-pointer font-medium text-slate-700">
                                             Számítás részletei
@@ -464,8 +469,143 @@ export function QuoteLineItemsEditor({
                 </div>
             )}
 
+            {aiRecommendations.length > 0 && (
+                <div className="mt-5 space-y-3">
+                    <div>
+                        <h3 className="text-sm font-semibold text-slate-900">AI-ajánlások</h3>
+                        <p className="mt-1 text-sm text-slate-600">
+                            Az AI ezeket kiegészítő munkaként javasolta. Ha szeretnéd szerepeltetni őket az
+                            ajánlatban, add meg az ajánlati adatokat; különben töröld a javaslatot.
+                        </p>
+                    </div>
+                    {aiRecommendations.map((work) => {
+                        const draft = aiRecommendationDraft(work.workId, work.originalRequest);
+                        const quantity = Number(draft.quantity);
+                        const price = Number(draft.price);
+                        const canAdd = Boolean(draft.name.trim() && draft.unit)
+                            && Number.isFinite(quantity) && quantity > 0
+                            && Number.isFinite(price) && price > 0;
+                        return (
+                            <article key={work.workId}
+                                     className="rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span
+                                        className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-900">
+                                        AI-ajánlás
+                                    </span>
+                                    {work.explanation && (
+                                        <p className="basis-full text-sm text-slate-600">{work.explanation}</p>
+                                    )}
+                                </div>
+                                <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                                    <label className="text-xs font-medium text-slate-600">
+                                        Tétel megnevezése
+                                        <input
+                                            value={draft.name}
+                                            disabled={busy}
+                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                                ...draft, name: event.target.value,
+                                            })}
+                                            className={`${inputClassName} mt-1`}
+                                        />
+                                    </label>
+                                    <label className="text-xs font-medium text-slate-600">
+                                        Mennyiség
+                                        <input
+                                            type="number" min="0.01" step="any"
+                                            value={draft.quantity}
+                                            disabled={busy}
+                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                                ...draft, quantity: event.target.value,
+                                            })}
+                                            className={`${inputClassName} mt-1`}
+                                        />
+                                    </label>
+                                    <label className="text-xs font-medium text-slate-600">
+                                        Mértékegység
+                                        <select
+                                            value={draft.unit}
+                                            disabled={busy}
+                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                                ...draft, unit: event.target.value,
+                                            })}
+                                            className={`${inputClassName} mt-1`}
+                                        >
+                                            <option value="">Válassz mértékegységet</option>
+                                            <option value="db">db</option>
+                                            <option value="m">m</option>
+                                            <option value="m2">m²</option>
+                                            <option value="m3">m³</option>
+                                            <option value="cm">cm</option>
+                                            <option value="mm">mm</option>
+                                            <option value="kg">kg</option>
+                                            <option value="l">l</option>
+                                            <option value="ora">óra</option>
+                                            <option value="m2/l">m²/l</option>
+                                            <option value="%">%</option>
+                                        </select>
+                                    </label>
+                                    <label className="text-xs font-medium text-slate-600">
+                                        Nettó egységár (Ft)
+                                        <input
+                                            type="number" min="0.01" step="any"
+                                            value={draft.price}
+                                            disabled={busy}
+                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                                ...draft, price: event.target.value,
+                                            })}
+                                            className={`${inputClassName} mt-1`}
+                                        />
+                                    </label>
+                                    <label className="text-xs font-medium text-slate-600">
+                                        Tétel típusa
+                                        <select
+                                            value={draft.itemType}
+                                            disabled={busy}
+                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                                ...draft, itemType: event.target.value as CatalogItemType,
+                                            })}
+                                            className={`${inputClassName} mt-1`}
+                                        >
+                                            <option value="MATERIAL">Anyag</option>
+                                            <option value="LABOR">Munkadíj</option>
+                                            <option value="OTHER">Egyéb díj</option>
+                                            <option value="COMBINED">Anyag és munkadíj együtt</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                    <Button
+                                        type="button"
+                                        disabled={busy || !canAdd}
+                                        onClick={() => onAddManualLine({
+                                            name: draft.name,
+                                            quantity,
+                                            unit: draft.unit,
+                                            netUnitPrice: price,
+                                            itemType: draft.itemType,
+                                            workId: work.workId,
+                                        })}
+                                    >
+                                        Felveszem az ajánlatba
+                                    </Button>
+                                    <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => onDeleteAiRecommendation(work.workId)}
+                                        className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-semibold text-rose-800 disabled:opacity-50"
+                                    >
+                                        Javaslat törlése
+                                    </button>
+                                </div>
+                            </article>
+                        );
+                    })}
+                </div>
+            )}
+
             <details className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Egyszeri tétel hozzáadása
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Új egyszeri tétel hozzáadása
                 </summary>
                 <div
                     className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700 sm:px-4">

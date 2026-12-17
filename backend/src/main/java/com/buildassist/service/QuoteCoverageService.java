@@ -90,8 +90,14 @@ public class QuoteCoverageService {
 
         return snapshot.workItems().stream()
                 .filter(work -> work.source() != InputSource.USER_OVERRIDE)
+                .filter(work -> !isAiRecommendation(work))
                 .map(work -> evaluateWork(snapshot, work, decisionByWork.get(work.workId())))
                 .toList();
+    }
+
+    private boolean isAiRecommendation(DraftQuoteSnapshot.QuoteWorkSnapshot work) {
+        return !work.explicitlyRequested()
+                && work.recognitionStatus() == WorkRecognitionStatus.NEEDS_REVIEW;
     }
 
     public List<CoverageDecision> setDecision(

@@ -23,6 +23,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -39,6 +40,24 @@ public final class DraftQuoteLineEditor {
             QuoteLineSnapshot line,
             List<CalculationParameter> submittedParameters,
             boolean approveAssumptions) {
+        return apply(line, submittedParameters, approveAssumptions, null, null);
+    }
+
+    public QuoteLineSnapshot applyClarification(
+            QuoteLineSnapshot line,
+            List<CalculationParameter> submittedParameters,
+            boolean approveAssumptions,
+            String parameterId,
+            String resolvedReason) {
+        return apply(line, submittedParameters, approveAssumptions, parameterId, resolvedReason);
+    }
+
+    private QuoteLineSnapshot apply(
+            QuoteLineSnapshot line,
+            List<CalculationParameter> submittedParameters,
+            boolean approveAssumptions,
+            String parameterId,
+            String resolvedReason) {
         Objects.requireNonNull(line, "line");
         if (line.calculationPlan() == null) {
             if (submittedParameters != null && !submittedParameters.isEmpty()) {
@@ -106,15 +125,19 @@ public final class DraftQuoteLineEditor {
             throw new IllegalArgumentException("A kérés nem módosítható kalkulációs paramétert tartalmaz.");
         }
 
+        List<String> assumptions = line.assumptions().stream()
+                .filter(assumption -> !matchesResolvedReason(assumption, parameterId, resolvedReason))
+                .toList();
         boolean unresolvedAiAssumption = inputs.stream().anyMatch(input ->
                 input.source() == InputSource.AI_ASSUMPTION && input.value() != null && !input.approved())
-                || (!line.assumptions().isEmpty() && !effectiveApproval);
+                || (!assumptions.isEmpty() && !effectiveApproval);
         Set<String> usedInputs = line.calculationPlan().steps().stream()
                 .flatMap(step -> step.operands().stream())
                 .collect(java.util.stream.Collectors.toSet());
         boolean missingUsedInput = inputs.stream()
                 .anyMatch(input -> usedInputs.contains(input.id()) && input.value() == null);
         List<String> reviewReasons = line.calculationPlan().reviewReasons().stream()
+                .filter(reason -> !matchesResolvedReason(reason, parameterId, resolvedReason))
                 .filter(reason -> !reason.startsWith("AI-javaslat,") || unresolvedAiAssumption)
                 .filter(reason -> missingUsedInput || !reason.startsWith("Hiányzó paraméter:"))
                 .toList();
@@ -125,7 +148,7 @@ public final class DraftQuoteLineEditor {
         boolean assumptionsApproved = effectiveApproval
                 && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
                 && !input.approved())
-                && (line.assumptions().isEmpty() || effectiveApproval);
+                && (assumptions.isEmpty() || effectiveApproval);
         String approvedFingerprint = assumptionsApproved ? fingerprint(plan) : null;
         if (!hasCalculatedQuantity(result.status())) {
             List<DraftQuoteSnapshot.RequirementSnapshot> incomplete = line.requirements().stream()
@@ -134,7 +157,7 @@ public final class DraftQuoteLineEditor {
                             requirement.netUnitCost(), requirement.directCost()))
                     .toList();
             return copy(line, plan, result, null, null, null, null,
-                    incomplete, null, approvedFingerprint, assumptionsApproved, null);
+                    incomplete, null, approvedFingerprint, assumptionsApproved, null, assumptions);
         }
 
         Quantity required = result.quantity().convertTo(QuantityUnit.fromCode(line.catalogItem().unit()));
@@ -187,7 +210,7 @@ public final class DraftQuoteLineEditor {
                 : required;
 
         return copy(line, plan, result, required, procurement, customerCharge, packageCount,
-                requirements, adjusted, approvedFingerprint, assumptionsApproved, null);
+                requirements, adjusted, approvedFingerprint, assumptionsApproved, null, assumptions);
     }
 
     public QuoteLineSnapshot applyManualQuantityOverride(
@@ -314,7 +337,8 @@ public final class DraftQuoteLineEditor {
             QuoteLineSnapshot line, CalculationPlan plan, CalculationResult result,
             Quantity required, Quantity procurement, Quantity customerCharge, Quantity packageCount,
             List<DraftQuoteSnapshot.RequirementSnapshot> requirements, Quantity allowanceAdjusted,
-            String approvedFingerprint, boolean assumptionsApproved, BigDecimal netLineTotal) {
+            String approvedFingerprint, boolean assumptionsApproved, BigDecimal netLineTotal,
+            List<String> assumptions) {
         return new QuoteLineSnapshot(
                 line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
                 line.settlementMode(), requirements, plan, result, required, procurement,
@@ -322,8 +346,43 @@ public final class DraftQuoteLineEditor {
                 hasCalculatedQuantity(result.status()) ? line.userOverrideQuantity() : null,
                 assumptionsApproved,
                 approvedFingerprint, line.explanation(), netLineTotal, line.chargeable(),
-                packageCount, line.assumptions(), line.procurementOutputReference(),
+                packageCount, assumptions, line.procurementOutputReference(),
                 line.procurementPackageCountReference(), line.manualNetUnitPrice(), line.manualPriceReason(),
                 line.userOverrideLine());
+    }
+
+    private boolean matchesResolvedReason(String candidate, String parameterId, String resolvedReason) {
+        if (candidate == null || candidate.isBlank() || resolvedReason == null || resolvedReason.isBlank()) {
+            return false;
+        }
+        return normalizeReason(candidate, parameterId).equals(normalizeReason(resolvedReason, parameterId));
+    }
+
+    private String normalizeReason(String reason, String parameterId) {
+        String normalized = reason.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        boolean removedPrefix;
+        do {
+            removedPrefix = false;
+            for (String prefix : List.of("kérlek pontosítsd:", "hiányzó paraméter:")) {
+                if (!normalized.startsWith(prefix)) {
+                    continue;
+                }
+                normalized = normalized.substring(prefix.length()).trim();
+                removedPrefix = true;
+                break;
+            }
+        } while (removedPrefix);
+        if (parameterId != null && !parameterId.isBlank()) {
+            String parameterPrefix = parameterId.toLowerCase(Locale.ROOT);
+            if (normalized.startsWith(parameterPrefix + " (")) {
+                int separator = normalized.indexOf(":");
+                if (separator >= 0) {
+                    normalized = normalized.substring(separator + 1).trim();
+                }
+            } else if (normalized.startsWith(parameterPrefix + ":")) {
+                normalized = normalized.substring(parameterPrefix.length() + 1).trim();
+            }
+        }
+        return normalized.replaceAll("[.?!]+$", "").trim();
     }
 }

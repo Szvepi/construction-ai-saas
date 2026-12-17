@@ -37,7 +37,7 @@ const benefits: { icon: IconName; title: string; description: string }[] = [
 ];
 
 const steps: { icon: IconName; title: string; description: string }[] = [
-  { icon: "mail", title: "Beérkező ajánlatkérés", description: "Rögzítsd az ügyféltől érkező ajánlatkérést a MIRA-ban." },
+  { icon: "mail", title: "Ajánlatkérés és munkarészletek", description: "Rögzítsd az ügyfél kérését, és add meg a munka fontos paramétereit is." },
   { icon: "sparkles", title: "AI elemzés és kalkuláció", description: "A MIRA segít összegyűjteni a lényeges információkat és összeállítani az ajánlatot." },
   { icon: "check", title: "Kész ajánlat", description: "Ellenőrizd, szerkeszd és küldd el az ajánlatot az ügyfélnek." },
 ];

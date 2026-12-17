@@ -101,6 +101,20 @@ class QuoteCoverageServiceTest {
     }
 
     @Test
+    void optionalAiRecommendationsDoNotAppearAsCustomerCoverageWork() {
+        DraftQuoteSnapshot.QuoteWorkSnapshot recommendation = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "ai-recommendation", "Radiátorok festése", InputSource.CUSTOMER_EMAIL,
+                null, null, SettlementMode.MATERIAL_AND_LABOR,
+                WorkRecognitionStatus.NEEDS_REVIEW, null, "A lakás festése.",
+                "Az AI kiegészítő munkaként javasolta.", false, List.of(), List.of());
+
+        List<CoverageWorkItem> coverage = service.evaluate(
+                snapshot(List.of(recommendation), List.of()), List.of());
+
+        assertTrue(coverage.isEmpty());
+    }
+
+    @Test
     void hidesWarningsAlreadyHandledByAParameterClarificationAndInternalDiagnostics() {
         DraftQuoteSnapshot.QuoteWorkSnapshot work = new DraftQuoteSnapshot.QuoteWorkSnapshot(
                 "work-ceiling", "Mennyezet festése", InputSource.CUSTOMER_EMAIL,
