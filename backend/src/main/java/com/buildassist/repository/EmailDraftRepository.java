@@ -12,6 +12,9 @@ public interface EmailDraftRepository extends JpaRepository<EmailDraft, Long> {
 
     Optional<EmailDraft> findTopByEmailIdOrderByCreatedAtDesc(Long emailId);
 
+    Optional<EmailDraft> findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(
+            Long emailId, EmailDraft.DraftStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select draft from EmailDraft draft where draft.id = :draftId")
     Optional<EmailDraft> findByIdForUpdate(@Param("draftId") Long draftId);

@@ -141,6 +141,7 @@ public class EmailService {
     }
 
     private EmailSummaryResponse toSummaryResponse(SearchRow row) {
+        String responseStatus = row.getQuoteResponseStatus();
         return new EmailSummaryResponse(
                 row.getId(),
                 row.getSubject(),
@@ -149,6 +150,8 @@ public class EmailService {
                 Boolean.TRUE.equals(row.getReplied()),
                 EmailCategory.valueOf(row.getCategory()),
                 row.getDraftStatus() == null ? null : EmailDraft.DraftStatus.valueOf(row.getDraftStatus()),
+                row.getSentQuoteStatus() != null,
+                responseStatus == null ? null : EmailDraft.QuoteResponseStatus.valueOf(responseStatus),
                 row.getClassificationStatus(),
                 row.getClassificationReason(),
                 row.getClassificationEvidence(),
@@ -213,6 +216,9 @@ public class EmailService {
     public EmailDtos.UpdateCategoryResponse updateCategory(Long userId, Long emailId, EmailCategory newCategory) {
         Email email = requireOwnedEmail(userId, emailId);
 
+        if (email.getSource() != EmailSource.GMAIL) {
+            throw new IllegalArgumentException("Kategóriát csak Gmailből érkezett levélnél módosíthatsz.");
+        }
         if (newCategory == null
                 || newCategory == EmailCategory.CLASSIFICATION_REVIEW
                 || newCategory == EmailCategory.UNCLASSIFIED) {
@@ -234,6 +240,22 @@ public class EmailService {
         emailRepository.save(email);
 
         return new EmailDtos.UpdateCategoryResponse(email.getId(), email.getCategory());
+    }
+
+    @Transactional
+    public EmailDtos.UpdateQuoteResponseResponse updateQuoteResponse(
+            Long userId, Long emailId, EmailDraft.QuoteResponseStatus status) {
+        requireOwnedEmail(userId, emailId);
+        if (status == null) {
+            throw new IllegalArgumentException("Válaszd ki, hogy az ajánlatot elfogadták vagy elutasították.");
+        }
+        EmailDraft sentDraft = emailDraftRepository
+                .findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(emailId, EmailDraft.DraftStatus.SENT)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Válaszstátusz csak elküldött ajánlatnál állítható be."));
+        sentDraft.setQuoteResponseStatus(status);
+        emailDraftRepository.save(sentDraft);
+        return new EmailDtos.UpdateQuoteResponseResponse(emailId, status);
     }
 
     @Transactional
@@ -307,6 +329,10 @@ public class EmailService {
     }
 
     private EmailSummaryResponse toSummaryResponse(Email email) {
+        EmailDraft sentDraft = emailDraftRepository
+                .findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(
+                        email.getId(), EmailDraft.DraftStatus.SENT)
+                .orElse(null);
         return new EmailSummaryResponse(
                 email.getId(),
                 email.getSubject(),
@@ -318,6 +344,8 @@ public class EmailService {
                         .filter(this::hasQuoteSnapshot)
                         .map(EmailDraft::getStatus)
                         .orElse(null),
+                sentDraft != null,
+                sentDraft == null ? null : sentDraft.getQuoteResponseStatus(),
                 email.getClassificationStatus(),
                 email.getClassificationReason(),
                 email.getClassificationEvidence(),

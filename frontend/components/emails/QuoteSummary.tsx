@@ -5,7 +5,6 @@ type Props = {
     vatAmount: number | null;
     grossTotal: number | null;
     taxConfigurationValid: boolean;
-    stale: boolean;
     estimate: boolean;
 };
 
@@ -21,7 +20,6 @@ export function QuoteSummary({
                                  vatAmount,
                                  grossTotal,
                                  taxConfigurationValid,
-                                 stale,
                                  estimate
                              }: Props) {
     const invalidVatRate = vatRate == null
@@ -32,46 +30,33 @@ export function QuoteSummary({
     return (
         <section
             aria-label="Ajánlat összesítése"
-            className="min-w-[190px] rounded-xl border border-slate-200 bg-slate-50 p-3"
+            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
         >
-            <h2 className="mb-2 text-sm font-semibold leading-5 text-slate-800">
-                {estimate ? "Előzetes becslés a jelenlegi adatok alapján" : "Az ajánlat összege"}
-            </h2>
-            {estimate && (
-                <p className="mb-1 text-xs font-medium text-amber-800">
-                    Ellenőrzés és jóváhagyás előtt, nem végleges ajánlati ár.
+            <h2 className="sr-only">Ajánlat összesítése</h2>
+            {taxRegime !== "REVERSE_CHARGE_UNSUPPORTED" && (
+                <p className="text-sm font-bold tracking-tight text-slate-900">
+                    {taxRegime === "AAM" ? "Fizetendő" : "Bruttó"}: {formatCurrency(grossTotal)}
                 </p>
             )}
-            <p className="text-sm text-slate-700">Nettó: {formatCurrency(netTotal)}</p>
-            {taxRegime === "VAT_REGISTERED" ? (
-                <>
-                    <p className="mt-1 text-sm text-slate-700">
-                        ÁFA {vatRate == null ? "" : `(${vatRate}%)`}: {formatCurrency(vatAmount)}
-                    </p>
-                    <p className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-                        Bruttó: {formatCurrency(grossTotal)}
-                    </p>
-                </>
-            ) : taxRegime === "AAM" ? (
-                <>
-                    <p className="mt-1 text-xs text-slate-600">Alanyi adómentes (ÁFA nélkül)</p>
-                    <p className="mt-1 text-lg font-bold tracking-tight text-slate-900">
-                        Fizetendő: {formatCurrency(grossTotal)}
-                    </p>
-                </>
-            ) : (
-                <p className="mt-1 text-xs text-rose-800">
-                    Ez az adózási mód jelenleg nem támogatott; a véglegesítés le van tiltva.
+            <p className="text-xs text-slate-600">Nettó: {formatCurrency(netTotal)}</p>
+            {taxRegime === "VAT_REGISTERED" && (
+                <p className="text-xs text-slate-600">
+                    ÁFA{vatRate == null ? "" : ` (${vatRate}%)`}: {formatCurrency(vatAmount)}
                 </p>
+            )}
+            {taxRegime === "AAM" && (
+                <p className="text-xs text-slate-600">AAM</p>
+            )}
+            {estimate && (
+                <p className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                    Becslés
+                </p>
+            )}
+            {taxRegime === "REVERSE_CHARGE_UNSUPPORTED" && (
+                <p className="text-xs font-medium text-rose-800">Nem támogatott adózási mód.</p>
             )}
             {!taxConfigurationValid && taxRegime === "VAT_REGISTERED" && invalidVatRate && (
-                <p className="mt-1 max-w-xs text-xs text-amber-800">Állíts be érvényes ÁFA-kulcsot a céges
-                    adatoknál.</p>
-            )}
-            {stale && (
-                <p className="mt-1 text-xs text-amber-800">
-                    Az összeg az aktuális módosítások előzetes értéke; mentés után véglegesítjük.
-                </p>
+                <p className="text-xs text-amber-800">Állíts be érvényes ÁFA-kulcsot a céges adatoknál.</p>
             )}
         </section>
     );

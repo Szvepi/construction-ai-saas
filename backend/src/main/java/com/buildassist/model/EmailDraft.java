@@ -17,6 +17,11 @@ public class EmailDraft {
         SENT
     }
 
+    public enum QuoteResponseStatus {
+        ACCEPTED,
+        REJECTED
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -50,6 +55,10 @@ public class EmailDraft {
 
     @Column(name = "sent_at")
     private Instant sentAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "quote_response_status", length = 20)
+    private QuoteResponseStatus quoteResponseStatus;
 
     @Column(name = "review_warnings", columnDefinition = "TEXT")
     private String reviewWarningsJson;

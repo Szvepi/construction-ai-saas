@@ -127,6 +127,29 @@ class EmailSearchRepositoryIntegrationTest {
     }
 
     @Test
+    void searchReturnsLatestSentQuoteResponseStatus() {
+        Email email = saveEmail(ownConnection, "Sent quote", "sent@example.com",
+                sameReceivedAt, EmailCategory.QUOTE_REQUEST);
+        EmailDraft sentDraft = new EmailDraft();
+        sentDraft.setEmail(email);
+        sentDraft.setDraftBody("Sent quote");
+        sentDraft.setQuoteSnapshotJson("{}");
+        sentDraft.setStatus(EmailDraft.DraftStatus.SENT);
+        sentDraft.setSentAt(Instant.parse("2026-10-20T14:00:00Z"));
+        sentDraft.setQuoteResponseStatus(EmailDraft.QuoteResponseStatus.ACCEPTED);
+        emailDraftRepository.saveAndFlush(sentDraft);
+
+        Page<EmailRepository.SearchRow> result = emailRepository.searchEmailsDescending(
+                ownConnection.getId(), null, "QUOTE_REQUEST", null, PageRequest.of(0, 25));
+        EmailRepository.SearchRow sentRow = result.getContent().stream()
+                .filter(row -> row.getSubject().equals("Sent quote"))
+                .findFirst().orElseThrow();
+
+        assertEquals("SENT", sentRow.getSentQuoteStatus());
+        assertEquals("ACCEPTED", sentRow.getQuoteResponseStatus());
+    }
+
+    @Test
     void unclassifiedMessagesAppearInAllResultsButNotInOtherCategoryResults() {
         Email waiting = saveEmail(
                 ownConnection,
@@ -277,6 +300,7 @@ class EmailSearchRepositoryIntegrationTest {
         draft.setDraftBody("Draft");
         draft.setStatus(status);
         draft.setCreatedAt(createdAt);
+        draft.setQuoteSnapshotJson("{}");
         emailDraftRepository.save(draft);
     }
 }

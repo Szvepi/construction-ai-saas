@@ -20,6 +20,8 @@ public final class EmailDtos {
             boolean replied,
             EmailCategory category,
             EmailDraft.DraftStatus draftStatus,
+            boolean hasSentQuote,
+            EmailDraft.QuoteResponseStatus quoteResponseStatus,
             String classificationStatus,
             String classificationReason,
             String classificationEvidence,
@@ -93,6 +95,13 @@ public final class EmailDtos {
     }
 
     public record UpdateCategoryResponse(Long id, EmailCategory category) {
+    }
+
+    public record UpdateQuoteResponseRequest(EmailDraft.QuoteResponseStatus status) {
+    }
+
+    public record UpdateQuoteResponseResponse(
+            Long emailId, EmailDraft.QuoteResponseStatus status) {
     }
 
     public record CreateManualRequest(

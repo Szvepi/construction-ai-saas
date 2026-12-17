@@ -26,6 +26,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
         Boolean getReplied();
         String getCategory();
         String getDraftStatus();
+        String getSentQuoteStatus();
+        String getQuoteResponseStatus();
         String getClassificationStatus();
         String getClassificationReason();
         String getClassificationEvidence();
@@ -165,6 +167,14 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 ORDER BY d.created_at DESC, d.id DESC
                 LIMIT 1
             ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT d.status, d.quote_response_status
+                FROM email_drafts d
+                WHERE d.email_id = e.id
+                  AND d.status = 'SENT'
+                ORDER BY d.sent_at DESC NULLS LAST, d.id DESC
+                LIMIT 1
+            ) sent_quote ON TRUE
             WHERE e.user_id = :userId
               AND (CAST(:searchPattern AS VARCHAR) IS NULL
                    OR LOWER(e.subject) LIKE :searchPattern ESCAPE '!'
@@ -192,6 +202,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                    e.is_replied AS "replied",
                    e.category AS "category",
                    latest.status AS "draftStatus",
+                   sent_quote.status AS "sentQuoteStatus",
+                   sent_quote.quote_response_status AS "quoteResponseStatus",
                    e.classification_status AS "classificationStatus",
                    e.classification_reason AS "classificationReason",
                    e.classification_evidence AS "classificationEvidence",

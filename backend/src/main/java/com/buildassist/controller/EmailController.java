@@ -102,7 +102,16 @@ public class EmailController {
     public EmailDtos.UpdateCategoryResponse updateCategory(
             @PathVariable Long id,
             @RequestBody EmailDtos.UpdateCategoryRequest request) {
+        gmailFeatureGate.requireEnabled();
         return emailService.updateCategory(SecurityUtils.currentUserId(), id, request.category());
+    }
+
+    @PatchMapping("/{id}/quote-response")
+    public EmailDtos.UpdateQuoteResponseResponse updateQuoteResponse(
+            @PathVariable Long id,
+            @RequestBody EmailDtos.UpdateQuoteResponseRequest request) {
+        return emailService.updateQuoteResponse(
+                SecurityUtils.currentUserId(), id, request == null ? null : request.status());
     }
 
     @PostMapping("/reclassify")

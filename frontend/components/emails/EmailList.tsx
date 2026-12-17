@@ -47,6 +47,10 @@ const DRAFT_STATUS_MAP = {
     READY: {label: "Elkészült", className: "border-emerald-100 bg-emerald-50 text-emerald-700"},
     SENT: {label: "Elküldve", className: "border-violet-100 bg-violet-50 text-violet-700"},
 } as const;
+const QUOTE_RESPONSE_STATUS_MAP = {
+    ACCEPTED: {label: "Elfogadott", className: "border-emerald-100 bg-emerald-50 text-emerald-700"},
+    REJECTED: {label: "Elutasított", className: "border-rose-100 bg-rose-50 text-rose-700"},
+} as const;
 
 function readSearchState(showGmailCategories: boolean): SearchState {
     const params = new URLSearchParams(window.location.search);
@@ -111,6 +115,7 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
     const [error, setError] = useState<string | null>(null);
     const [openDropdown, setOpenDropdown] = useState<number | null>(null);
     const [updatingCategoryId, setUpdatingCategoryId] = useState<number | null>(null);
+    const [updatingQuoteResponseId, setUpdatingQuoteResponseId] = useState<number | null>(null);
     const [reclassifying, setReclassifying] = useState(false);
     const [classificationMessage, setClassificationMessage] = useState<string | null>(null);
     const requestId = useRef(0);
@@ -226,6 +231,25 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
             setError(err instanceof ApiError ? err.message : "A kategória módosítása nem sikerült.");
         } finally {
             setUpdatingCategoryId(null);
+        }
+    }
+
+    async function handleQuoteResponseChange(
+        emailId: number,
+        status: NonNullable<EmailSummary["quoteResponseStatus"]>,
+    ) {
+        setUpdatingQuoteResponseId(emailId);
+        setError(null);
+        try {
+            await apiFetch(`/api/emails/${emailId}/quote-response`, {
+                method: "PATCH",
+                body: {status},
+            });
+            onEmailUpdated?.(emailId);
+        } catch (err) {
+            setError(err instanceof ApiError ? err.message : "Az ajánlat válaszstátuszának mentése nem sikerült.");
+        } finally {
+            setUpdatingQuoteResponseId(null);
         }
     }
 
@@ -374,6 +398,9 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                             {result.content.map((email) => {
                                 const categoryBadge = CATEGORY_MAP[email.category];
                                 const statusBadge = DRAFT_STATUS_MAP[email.draftStatus ?? "NONE"];
+                                const responseBadge = email.quoteResponseStatus
+                                    ? QUOTE_RESPONSE_STATUS_MAP[email.quoteResponseStatus]
+                                    : null;
                                 const categories = getAvailableCategories(email.category);
                                 const isOpen = openDropdown === email.id;
                                 return (
@@ -399,6 +426,11 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                                     {email.category === "QUOTE_REQUEST" && (
                                                         <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusBadge.className}`}>
                                                             {statusBadge.label}
+                                                        </span>
+                                                    )}
+                                                    {responseBadge && (
+                                                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${responseBadge.className}`}>
+                                                            {responseBadge.label}
                                                         </span>
                                                     )}
                                                     {email.classificationStatus === "PENDING" && (
@@ -427,7 +459,7 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                                     )}
                                                 </div>
                                             </Link>
-                                            {categories.length > 0 && (
+                                            {showGmailCategories && email.source === "GMAIL" && categories.length > 0 && (
                                                 <div className="relative shrink-0">
                                                     <button
                                                         type="button"
@@ -456,6 +488,44 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                                 </div>
                                             )}
                                         </div>
+                                        {(email.hasSentQuote || email.draftStatus === "SENT") && (
+                                            <div className="flex flex-wrap items-center gap-2 px-4 pb-4 sm:px-6">
+                                                <span className="mr-1 text-xs font-semibold text-slate-600">
+                                                    Ügyfél válasza:
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    aria-pressed={email.quoteResponseStatus === "ACCEPTED"}
+                                                    disabled={updatingQuoteResponseId === email.id}
+                                                    onClick={() => void handleQuoteResponseChange(email.id, "ACCEPTED")}
+                                                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                                        email.quoteResponseStatus === "ACCEPTED"
+                                                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                                    }`}
+                                                >
+                                                    Elfogadta
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-pressed={email.quoteResponseStatus === "REJECTED"}
+                                                    disabled={updatingQuoteResponseId === email.id}
+                                                    onClick={() => void handleQuoteResponseChange(email.id, "REJECTED")}
+                                                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                                        email.quoteResponseStatus === "REJECTED"
+                                                            ? "border-rose-300 bg-rose-50 text-rose-800"
+                                                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                                    }`}
+                                                >
+                                                    Elutasította
+                                                </button>
+                                                {updatingQuoteResponseId === email.id && (
+                                                    <span role="status" className="text-xs text-slate-500">
+                                                        Mentés…
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
                                     </li>
                                 );
                             })}

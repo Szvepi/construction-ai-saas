@@ -215,6 +215,54 @@ class EmailServiceSearchTest {
         assertEquals("Legacy inbox item", response.getFirst().subject());
         assertEquals(EmailCategory.QUOTE_REQUEST, response.getFirst().category());
         assertEquals(EmailDraft.DraftStatus.PENDING_REVIEW, response.getFirst().draftStatus());
+        assertFalse(response.getFirst().hasSentQuote());
+        assertNull(response.getFirst().quoteResponseStatus());
+    }
+
+    @Test
+    void quoteResponseCanOnlyBeSetOnAnOwnedSentQuote() {
+        Email email = new Email();
+        email.setId(42L);
+        email.setSource(EmailSource.MANUAL);
+        EmailDraft sentDraft = new EmailDraft();
+        sentDraft.setId(90L);
+        sentDraft.setStatus(EmailDraft.DraftStatus.SENT);
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
+        when(emailDraftRepository.findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(
+                42L, EmailDraft.DraftStatus.SENT)).thenReturn(Optional.of(sentDraft));
+
+        var response = emailService.updateQuoteResponse(
+                5L, 42L, EmailDraft.QuoteResponseStatus.ACCEPTED);
+
+        assertEquals(42L, response.emailId());
+        assertEquals(EmailDraft.QuoteResponseStatus.ACCEPTED, response.status());
+        assertEquals(EmailDraft.QuoteResponseStatus.ACCEPTED, sentDraft.getQuoteResponseStatus());
+        verify(emailDraftRepository).save(sentDraft);
+    }
+
+    @Test
+    void quoteResponseCannotBeSetBeforeAnOfferHasBeenSent() {
+        Email email = new Email();
+        email.setId(42L);
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
+        when(emailDraftRepository.findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(
+                42L, EmailDraft.DraftStatus.SENT)).thenReturn(Optional.empty());
+
+        assertThrows(IllegalArgumentException.class, () -> emailService.updateQuoteResponse(
+                5L, 42L, EmailDraft.QuoteResponseStatus.REJECTED));
+        verify(emailDraftRepository, never()).save(any(EmailDraft.class));
+    }
+
+    @Test
+    void categoryCannotBeChangedForManualRequests() {
+        Email email = new Email();
+        email.setId(42L);
+        email.setSource(EmailSource.MANUAL);
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> emailService.updateCategory(5L, 42L, EmailCategory.SPAM));
+        verify(emailRepository, never()).save(any(Email.class));
     }
 
     @Test

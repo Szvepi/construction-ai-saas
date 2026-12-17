@@ -95,7 +95,6 @@ export function DraftPanel({
     const [body, setBody] = useState("");
     const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const scrollToPdfPreviewOnUpdate = useRef(false);
-    const [previewReviewed, setPreviewReviewed] = useState(false);
     const [busyAction, setBusyAction] = useState<DraftAction>(null);
     const [error, setError] = useState<string | null>(null);
     const [versionConflict, setVersionConflict] = useState(false);
@@ -173,7 +172,6 @@ export function DraftPanel({
 
     function invalidatePreview() {
         setPreviewGenerated(false);
-        setPreviewReviewed(false);
     }
 
     useEffect(() => {
@@ -744,7 +742,6 @@ export function DraftPanel({
     async function preview(markReviewed: boolean): Promise<boolean> {
         if (!draftId) return false;
         const payload = buildPayload();
-        setPreviewReviewed(false);
         setBusyAction("preview");
         setError(null);
         setSaveSuccess(null);
@@ -760,7 +757,6 @@ export function DraftPanel({
             scrollToPdfPreviewOnUpdate.current = markReviewed;
             setPdfUrl(URL.createObjectURL(pdf));
             setPreviewGenerated(true);
-            setPreviewReviewed(markReviewed);
             return true;
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
@@ -1102,7 +1098,6 @@ export function DraftPanel({
                         lineItemCount={lineItems.length}
                         hasOpenClarifications={hasOpenClarifications}
                         hasPendingAiRecommendations={hasPendingAiRecommendations}
-                        previewReviewed={previewReviewed && !isDirty}
                         busyAction={busyAction}
                         isDirty={isDirty}
                         quoteEmailSent={quoteEmailSent}

@@ -6,6 +6,8 @@ export type EmailSummary = {
   replied: boolean;
   category: "QUOTE_REQUEST" | "SPAM" | "OTHER" | "CLASSIFICATION_REVIEW" | "UNCLASSIFIED";
   draftStatus: "DRAFT" | "PENDING_REVIEW" | "READY" | "SENT" | null;
+  hasSentQuote: boolean;
+  quoteResponseStatus: "ACCEPTED" | "REJECTED" | null;
   classificationStatus: "PENDING" | "RETRY" | "PROCESSING" | "CLASSIFIED" | "REVIEW" | "FAILED" | "LEGACY";
   classificationReason: string | null;
   classificationEvidence: string | null;
