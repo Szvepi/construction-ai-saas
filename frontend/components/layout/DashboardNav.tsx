@@ -16,8 +16,8 @@ const links = [
     },
     {
         href: "/dashboard/emails",
-        label: "Ajánlatkérések",
-        icon: "M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6",
+        label: "Ajánlatkészítés",
+        icon: "M3 7h18v13H3zM8 7V5h8v2M3 12h18",
     },
     {
         href: "/dashboard/settings/catalog",

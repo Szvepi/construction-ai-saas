@@ -805,7 +805,7 @@ export default function CatalogSettingsPage() {
                                                         placeholder="pl. 10"
                                                     />
                                                     <p className="mt-1 text-xs leading-5 text-slate-500">
-                                                        Add meg a gyártói adatlap szerinti értéket; ne becsüld meg.
+                                                        Add meg a gyártói adatlap szerinti értéket. Ne becsüld meg.
                                                     </p>
                                                 </div>
                                             )}
@@ -829,8 +829,8 @@ export default function CatalogSettingsPage() {
                                                     placeholder={`pl. 2,5 ${UNIT_LABELS[formData.unit] ?? formData.unit}`}
                                                 />
                                                 <p className="mt-1 text-xs leading-5 text-slate-500">
-                                                    A kalkuláció ezt a beszerzést kerekíti csomagokra; az ajánlatban a
-                                                    ténylegesen felhasznált mennyiség marad.
+                                                    A beszerzési mennyiséget egész csomagokra kerekítjük, az ajánlatban
+                                                    viszont a ténylegesen felhasznált mennyiség szerepel.
                                                 </p>
                                             </div>
                                             <div>

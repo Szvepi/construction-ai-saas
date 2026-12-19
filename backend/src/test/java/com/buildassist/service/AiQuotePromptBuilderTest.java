@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -42,6 +43,23 @@ class AiQuotePromptBuilderTest {
 
         assertEquals(generalPrompt, promptBuilder.buildSystemPrompt((TradeProfile) null, "FORMAT"));
         assertEquals(generalPrompt, promptBuilder.buildSystemPrompt("not-a-profile", "FORMAT"));
+    }
+
+    @Test
+    void paintingGuidanceUsesCombinedAreasWithoutAskingForAnUnneededBreakdown() {
+        String paintingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PAINTING, "FORMAT");
+        String generalPrompt = promptBuilder.buildSystemPrompt(TradeProfile.GENERAL, "FORMAT");
+
+        assertTrue(paintingPrompt.contains(
+                "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
+        assertTrue(paintingPrompt.contains(
+                "means 45 m2 total for both rooms' walls and"));
+        assertTrue(paintingPrompt.contains(
+                "use the stated total exactly once in a suitable"));
+        assertTrue(paintingPrompt.contains(
+                "a separate measurement is required by the catalog calculation"));
+        assertTrue(generalPrompt.contains("Keep descriptions factual and trade-neutral."));
+        assertFalse(generalPrompt.contains("kb 45 m2 a két szoba összesen, mennyezettel együtt"));
     }
 
     @Test

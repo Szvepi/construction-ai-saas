@@ -29,6 +29,7 @@ type Props = {
     email?: EmailDetail | null;
     onSent: () => void;
     onDirtyChange?: (dirty: boolean) => void;
+    onRegisterSave?: (save: (() => Promise<boolean>) | null) => void;
     onPdfPreviewChange?: (preview: { url: string; draftId: number } | null, scrollToPreview?: boolean) => void;
     onProgressChange?: (progress: QuoteProgressData) => void;
 };
@@ -63,6 +64,7 @@ export function DraftPanel({
                                email,
                                onSent,
                                onDirtyChange,
+                               onRegisterSave,
                                onPdfPreviewChange,
                                onProgressChange,
                            }: Props) {
@@ -104,6 +106,7 @@ export function DraftPanel({
     const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
     const [quoteSetupStatus, setQuoteSetupStatus] = useState<QuoteSetupStatus | null>(null);
     const [quoteSetupError, setQuoteSetupError] = useState<string | null>(null);
+    const savePendingChangesRef = useRef<() => Promise<boolean>>(async () => false);
 
     useEffect(() => {
         let active = true;
@@ -538,12 +541,11 @@ export function DraftPanel({
         }
     }
 
-    async function saveAdditionalNotes() {
+    async function saveAdditionalNotes(): Promise<boolean> {
         if (draftId) {
-            await save();
-            return;
+            return Boolean(await save());
         }
-        if (busyAction !== null) return;
+        if (busyAction !== null) return false;
 
         setBusyAction("save");
         setError(null);
@@ -562,12 +564,29 @@ export function DraftPanel({
             setAdditionalNotes(fields.additionalNotes);
             setSavedSnapshot(snapshot(fields));
             setSaveSuccess("A kiegészítés mentésre került.");
+            return true;
         } catch (err) {
             setError(err instanceof ApiError ? err.message : "A kiegészítés mentése sikertelen.");
+            return false;
         } finally {
             setBusyAction(null);
         }
     }
+
+    useEffect(() => {
+        savePendingChangesRef.current = async () => {
+            if (!isDirty) return true;
+            if (busyAction !== null) return false;
+            return draftId ? Boolean(await save()) : saveAdditionalNotes();
+        };
+    });
+
+    useEffect(() => {
+        if (!onRegisterSave) return;
+        const savePendingChanges = () => savePendingChangesRef.current();
+        onRegisterSave(savePendingChanges);
+        return () => onRegisterSave(null);
+    }, [onRegisterSave]);
 
     async function addCatalogLine(
         workId: string, catalogItemId: number, unmappedId: string | null,

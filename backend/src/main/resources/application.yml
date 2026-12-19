@@ -50,6 +50,7 @@ logging:
     root: INFO
     com.buildassist.service.GmailInboxSyncService: INFO
     com.buildassist.service.GmailSyncScheduler: INFO
+    com.buildassist.service.AiQuoteExtractionService: DEBUG
 
 springdoc:
   api-docs:

@@ -14,6 +14,12 @@ type Props = {
     confirmVariant?: "primary" | "danger";
     busy?: boolean;
     busyLabel?: string;
+    additionalAction?: {
+        label: string;
+        onClick: () => void;
+        busy?: boolean;
+        busyLabel?: string;
+    };
     children?: ReactNode;
 };
 
@@ -27,6 +33,7 @@ export function ConfirmationDialog({
     confirmVariant = "primary",
     busy = false,
     busyLabel,
+    additionalAction,
     children,
 }: Props) {
     const dialogRef = useRef<HTMLElement>(null);
@@ -87,7 +94,18 @@ export function ConfirmationDialog({
                     {description}
                 </p>
                 {children}
-                <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <div className={`mt-6 flex gap-2 sm:flex-row sm:justify-end ${additionalAction ? "flex-col" : "flex-col-reverse"}`}>
+                    {additionalAction && (
+                        <Button
+                            type="button"
+                            disabled={busy}
+                            onClick={additionalAction.onClick}
+                        >
+                            {additionalAction.busy
+                                ? additionalAction.busyLabel ?? additionalAction.label
+                                : additionalAction.label}
+                        </Button>
+                    )}
                     <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
                         {cancelLabel}
                     </Button>
@@ -97,7 +115,7 @@ export function ConfirmationDialog({
                         disabled={busy}
                         onClick={onConfirm}
                     >
-                        {busy ? busyLabel ?? confirmLabel : confirmLabel}
+                        {busy && !additionalAction?.busy ? busyLabel ?? confirmLabel : confirmLabel}
                     </Button>
                 </div>
             </section>

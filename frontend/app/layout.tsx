@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import IdleSessionMonitor from "@/components/auth/IdleSessionMonitor";
+import {NumberInputWheelGuard} from "@/components/ui/NumberInputWheelGuard";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,6 +15,7 @@ export default function RootLayout({
     <html lang="hu">
       <body className="min-h-screen">
         <IdleSessionMonitor />
+        <NumberInputWheelGuard />
         {children}
       </body>
     </html>

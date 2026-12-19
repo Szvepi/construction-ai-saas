@@ -190,7 +190,7 @@ export default function DashboardPage() {
             });
             router.push(`/emails/${created.id}`);
         } catch (err) {
-            setManualError(err instanceof ApiError ? err.message : "Az ajánlatkérés mentése sikertelen.");
+            setManualError(err instanceof ApiError ? err.message : "A munka mentése sikertelen.");
         } finally {
             setCreatingManual(false);
         }
@@ -205,12 +205,12 @@ export default function DashboardPage() {
                 />}
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Ajánlatkérések</h1>
-                        <p className="mt-1 text-sm text-slate-500">Rögzíts kézzel kérést, vagy kezeld a beérkező ajánlatkéréseket.</p>
+                        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Ajánlatkészítés</h1>
+                        <p className="mt-1 text-sm text-slate-500">Rögzítsd a munka részleteit, vagy kezeld a beérkező ajánlatkéréseket.</p>
                     </div>
                     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                         <Button onClick={() => setShowManualForm((open) => !open)} className="w-full sm:w-auto">
-                            Új ajánlatkérés
+                            Új munka
                         </Button>
                         {gmailEnabled && <Button
                             variant="secondary"
@@ -226,11 +226,11 @@ export default function DashboardPage() {
                     <form onSubmit={createManualRequest}
                           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                         <div>
-                            <h2 className="font-semibold text-slate-900">Új kézi ajánlatkérés</h2>
-                            <p className="mt-1 text-sm text-slate-600">Másold be az ügyfél kérését; az e-mail-cím később, küldés előtt is megadható.</p>
+                            <h2 className="font-semibold text-slate-900">Új munka rögzítése</h2>
+                            <p className="mt-1 text-sm text-slate-600">Írd le az elvégzendő munkát; az ügyfél e-mail-címét később, küldés előtt is megadhatod.</p>
                         </div>
                         <label className="block text-sm font-medium text-slate-700">
-                            Tárgy (nem kötelező)
+                            Munka címe (nem kötelező)
                             <input value={manualSubject} onChange={(event) => setManualSubject(event.target.value)}
                                    maxLength={500}
                                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
@@ -242,7 +242,7 @@ export default function DashboardPage() {
                                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
                         </label>
                         <label className="block text-sm font-medium text-slate-700">
-                            Ajánlatkérés szövege
+                            Munka leírása
                             <textarea required value={manualText} onChange={(event) => setManualText(event.target.value)}
                                       maxLength={50000} rows={8}
                                       className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
@@ -251,7 +251,7 @@ export default function DashboardPage() {
                         <div className="flex justify-end gap-2">
                             <Button type="button" variant="secondary" onClick={() => setShowManualForm(false)}>Mégse</Button>
                             <Button type="submit" disabled={creatingManual || !manualText.trim()}>
-                                {creatingManual ? "Mentés…" : "Kérés mentése"}
+                                {creatingManual ? "Mentés…" : "Munka mentése"}
                             </Button>
                         </div>
                     </form>

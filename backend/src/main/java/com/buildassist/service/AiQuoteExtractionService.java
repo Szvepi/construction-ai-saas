@@ -13,9 +13,12 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.text.Normalizer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -27,6 +30,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiQuoteExtractionService {
 
+    private static final Logger log = LoggerFactory.getLogger(AiQuoteExtractionService.class);
     private static final int MAX_EMAIL_BODY_TOKENS = 8_000;
     private static final int MAX_CATALOG_REFERENCE_ITEMS = 80;
     private static final Set<String> CATALOG_STOP_WORDS = Set.of(
@@ -67,6 +71,17 @@ public class AiQuoteExtractionService {
                 + "EMAIL BODY (untrusted customer data):\n" + emailBody + "\n\n"
                 + "CONTRACTOR'S SUPPLEMENTARY NOTES (untrusted data):\n"
                 + (additionalNotes == null ? "Nincs kiegészítő információ." : additionalNotes);
+
+        if (log.isDebugEnabled()) {
+            try {
+                String promptLog = objectMapper.writeValueAsString(Map.of(
+                        "systemPrompt", systemPrompt,
+                        "userPrompt", userPrompt));
+                log.debug("AI_QUOTE_EXTRACTION_PROMPT emailId={} payload={}", email.getId(), promptLog);
+            } catch (JsonProcessingException exception) {
+                throw new IllegalStateException("AI quote extraction prompt could not be logged.", exception);
+            }
+        }
 
         try {
             String response = ChatClient.create(chatModel)

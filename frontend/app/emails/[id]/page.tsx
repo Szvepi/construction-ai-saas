@@ -27,10 +27,17 @@ export default function EmailDetailPage() {
     const [bodyRefreshError, setBodyRefreshError] = useState<string | null>(null);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
+    const [savingPendingNavigation, setSavingPendingNavigation] = useState(false);
+    const [navigationSaveError, setNavigationSaveError] = useState<string | null>(null);
     const [pdfPreview, setPdfPreview] = useState<PdfPreview | null>(null);
     const [scrollToPdfPreview, setScrollToPdfPreview] = useState(false);
     const [quoteProgress, setQuoteProgress] = useState<QuoteProgressData | null>(null);
     const pdfPreviewRef = useRef<HTMLElement | null>(null);
+    const savePendingChangesRef = useRef<(() => Promise<boolean>) | null>(null);
+
+    const registerSavePendingChanges = useCallback((save: (() => Promise<boolean>) | null) => {
+        savePendingChangesRef.current = save;
+    }, []);
 
     const handlePdfPreviewChange = useCallback((preview: PdfPreview | null, shouldScroll = false) => {
         setPdfPreview(preview);
@@ -113,6 +120,7 @@ export default function EmailDetailPage() {
             event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation();
+            setNavigationSaveError(null);
             setPendingNavigation(`${destination.pathname}${destination.search}${destination.hash}`);
         }
 
@@ -123,6 +131,33 @@ export default function EmailDetailPage() {
             document.removeEventListener("click", confirmInternalNavigation, true);
         };
     }, [hasUnsavedChanges]);
+
+    async function saveAndNavigate() {
+        const destination = pendingNavigation;
+        if (!destination || savingPendingNavigation) return;
+
+        setNavigationSaveError(null);
+        setSavingPendingNavigation(true);
+        try {
+            const savePendingChanges = savePendingChangesRef.current;
+            if (!savePendingChanges) {
+                setNavigationSaveError("A mentés nem érhető el. Maradj az oldalon, hogy a módosításaid ne vesszenek el.");
+                return;
+            }
+            if (!await savePendingChanges()) {
+                setNavigationSaveError("A módosításokat nem sikerült menteni. Maradj az oldalon, és próbáld újra.");
+                return;
+            }
+
+            setHasUnsavedChanges(false);
+            setPendingNavigation(null);
+            router.push(destination);
+        } catch {
+            setNavigationSaveError("A módosításokat nem sikerült menteni. Maradj az oldalon, és próbáld újra.");
+        } finally {
+            setSavingPendingNavigation(false);
+        }
+    }
 
     return (
         <DashboardLayout>
@@ -135,7 +170,7 @@ export default function EmailDetailPage() {
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                             <path d="m15 18-6-6 6-6M9 12h11" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
                         </svg>
-                        Vissza az ajánlatkérésekhez
+                        Vissza az ajánlatkészítéshez
                     </Link>
                     {hasUnsavedChanges && (
                         <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
@@ -190,6 +225,7 @@ export default function EmailDetailPage() {
                                     email={email}
                                     onSent={() => loadEmail()}
                                     onDirtyChange={setHasUnsavedChanges}
+                                    onRegisterSave={registerSavePendingChanges}
                                     onPdfPreviewChange={handlePdfPreviewChange}
                                     onProgressChange={setQuoteProgress}
                                 />
@@ -230,13 +266,30 @@ export default function EmailDetailPage() {
                     cancelLabel="Maradok, folytatom a szerkesztést"
                     confirmLabel="Elvetés és továbblépés"
                     confirmVariant="danger"
-                    onCancel={() => setPendingNavigation(null)}
+                    busy={savingPendingNavigation}
+                    additionalAction={{
+                        label: "Mentés és továbblépés",
+                        onClick: () => void saveAndNavigate(),
+                        busy: savingPendingNavigation,
+                        busyLabel: "Mentés…",
+                    }}
+                    onCancel={() => {
+                        setPendingNavigation(null);
+                        setNavigationSaveError(null);
+                    }}
                     onConfirm={() => {
                         const destination = pendingNavigation;
                         setPendingNavigation(null);
+                        setNavigationSaveError(null);
                         if (destination) router.push(destination);
                     }}
-                />
+                >
+                    {navigationSaveError && (
+                        <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                            {navigationSaveError}
+                        </p>
+                    )}
+                </ConfirmationDialog>
             )}
         </DashboardLayout>
     );

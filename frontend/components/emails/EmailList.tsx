@@ -383,14 +383,26 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                             <h2 className="text-sm font-semibold text-slate-900">
                                 {gmailEnabled && !gmailConnected
                                     ? "Nincs csatlakoztatott Gmail-fiók"
-                                    : searchState.q ? "Nincs találat" : "Itt még nincsenek ajánlatkérések"}
+                                    : searchState.q
+                                        ? "Nincs találat"
+                                        : searchState.category === "QUOTE_REQUEST"
+                                            ? "Itt még nincsenek ajánlatkérések"
+                                            : searchState.category
+                                                ? "Ebben a kategóriában nincs elem"
+                                            : "Itt még nincsenek munkák"}
                             </h2>
                             <p className="mt-1 max-w-sm text-sm text-slate-500">
                                 {gmailEnabled && !gmailConnected
-                                    ? "A Gmail-kapcsolat létrehozása után itt jelennek meg az ajánlatkérések."
+                                    ? "Csatlakoztasd a Gmailt a beérkező levelekhez, vagy rögzíts egy új munkát."
                                     : searchState.q
                                         ? "Próbálj más keresőkifejezést vagy válassz egy másik kategóriát."
-                                        : "Frissítsd a leveleket a Gmailből, vagy válassz egy másik kategóriát."}
+                                        : searchState.category === "QUOTE_REQUEST"
+                                            ? "Frissítsd a Gmailből érkező leveleket, vagy válassz egy másik kategóriát."
+                                            : searchState.category
+                                                ? "Válassz egy másik kategóriát."
+                                                : gmailEnabled
+                                                    ? "Rögzíts egy új munkát, vagy frissítsd a leveleket a Gmailből."
+                                                    : "Rögzíts egy új munkát a lista megkezdéséhez."}
                             </p>
                         </div>
                     ) : result ? (

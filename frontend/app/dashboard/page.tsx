@@ -153,7 +153,7 @@ export default function DashboardPage() {
                             Áttekintés
                         </h1>
                         <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600">
-                            Kövesd az ajánlatkéréseket, és folytasd a függőben lévő ajánlatok előkészítését.
+                            Kövesd a munkákat, és folytasd a függőben lévő ajánlatok előkészítését.
                         </p>
                     </div>
                     <Link
@@ -161,9 +161,9 @@ export default function DashboardPage() {
                         className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-brand-900/10 transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
                     >
                         <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
-                            <path d="M3.5 5.5h13v9h-13zM4 6l6 4.75L16 6" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
+                            <path d="M3.5 7h13v9h-13zM7 7V5.5h6V7M3.5 11h13" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
                         </svg>
-                        Ajánlatkérések megnyitása
+                        Ajánlatkészítés megnyitása
                     </Link>
                 </section>
 
@@ -258,8 +258,8 @@ export default function DashboardPage() {
                     <>
                         <section className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3" aria-label="Ajánlatkészítési statisztikák">
                             <StatCard
-                                label="Ajánlatkérés"
-                                detail="Rögzített és szinkronizált kérések"
+                                label="Munka"
+                                detail="Rögzített munkák és beérkező ajánlatkérések"
                                 value={quoteRequests}
                                 href="/dashboard/emails?category=QUOTE_REQUEST"
                                 icon="M3 5.5h14v9H3zM3.5 6 10 11l6.5-5"
@@ -291,11 +291,11 @@ export default function DashboardPage() {
                                             Feldolgozást igényel
                                         </h2>
                                         <p className="mt-0.5 text-xs text-slate-500">
-                                            Ajánlatkérések piszkozat vagy ellenőrzési státuszban
+                                            Munkák piszkozat vagy ellenőrzési státuszban
                                         </p>
                                     </div>
                                     <Link href="/dashboard/emails" className="shrink-0 text-sm font-semibold text-brand-700 hover:text-brand-900 hover:underline">
-                                        Összes ajánlatkérés
+                                        Összes munka
                                     </Link>
                                 </div>
                                 {attentionEmails.length === 0 ? (
@@ -310,16 +310,16 @@ export default function DashboardPage() {
                                                 ? gmailEnabled
                                                     ? gmailStatus?.connected
                                                         ? "Még nincs szinkronizált ajánlatkérés."
-                                                        : "Csatlakoztasd a Gmailt, vagy rögzíts kézzel egy kérést."
-                                                    : "Még nincs rögzített ajánlatkérés."
-                                                : "Nincs feldolgozásra váró ajánlatkérés."}
+                                                        : "Csatlakoztasd a Gmailt, vagy rögzíts kézzel egy munkát."
+                                                    : "Még nincs rögzített munka."
+                                                : "Nincs feldolgozásra váró munka."}
                                         </p>
                                         <p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">
                                             {emails.length === 0
                                                 ? gmailEnabled
-                                                    ? "A beérkező kérések Gmail-szinkron után vagy kézi rögzítéssel jelennek meg itt."
-                                                    : "Új ajánlatkérést a kezelőfelületen rögzíthetsz."
-                                                : "Az aktuálisan betöltött ajánlatkérések között nincs piszkozat vagy ellenőrzést igénylő tétel."}
+                                                    ? "A Gmailből érkező ajánlatkérések és a kézzel rögzített munkák itt jelennek meg."
+                                                    : "Új munkát a kezelőfelületen rögzíthetsz."
+                                                : "Az aktuálisan betöltött munkák között nincs piszkozat vagy ellenőrzést igénylő tétel."}
                                         </p>
                                     </div>
                                 ) : (
@@ -390,7 +390,7 @@ export default function DashboardPage() {
                                     href="/dashboard/emails"
                                     className="flex w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50 px-4 py-3.5 text-sm font-semibold text-brand-800 transition hover:border-brand-200 hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
                                 >
-                                    <span>Ajánlatkérések megtekintése</span>
+                                    <span>Ajánlatkészítés megtekintése</span>
                                     <span aria-hidden="true">→</span>
                                 </Link>
                             </section>
@@ -452,7 +452,7 @@ function StatusBadge({status}: {status: EmailSummary["draftStatus"]}) {
         ? "Ellenőrzésre vár"
         : status === "DRAFT"
             ? "Piszkozat"
-            : "Új kérés";
+            : "Új munka";
 
     return (
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${appearance}`}>

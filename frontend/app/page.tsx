@@ -37,7 +37,7 @@ const benefits: { icon: IconName; title: string; description: string }[] = [
 ];
 
 const steps: { icon: IconName; title: string; description: string }[] = [
-  { icon: "mail", title: "Ajánlatkérés és munkarészletek", description: "Rögzítsd az ügyfél kérését, és add meg a munka fontos paramétereit is." },
+  { icon: "house", title: "Munka rögzítése", description: "Írd le az elvégzendő feladatot és add meg a fontos munkarészleteket." },
   { icon: "sparkles", title: "AI elemzés és kalkuláció", description: "A MIRA segít összegyűjteni a lényeges információkat és összeállítani az ajánlatot." },
   { icon: "check", title: "Kész ajánlat", description: "Ellenőrizd, szerkeszd és küldd el az ajánlatot az ügyfélnek." },
 ];
@@ -53,15 +53,15 @@ function ProductPreview() {
         <div className={styles.previewSidebar}>
           <div className={styles.previewLogo}><BrandIcon /> MIRA</div>
           <span className={styles.previewActive}>✉ &nbsp; Beérkező levelek</span>
-          <span>▣ &nbsp; Ajánlatkérések</span><span>▧ &nbsp; Ajánlatok</span><span>▤ &nbsp; Projektek</span><span>⚙ &nbsp; Beállítások</span>
+          <span>▣ &nbsp; Ajánlatkészítés</span><span>▧ &nbsp; Ajánlatok</span><span>▤ &nbsp; Projektek</span><span>⚙ &nbsp; Beállítások</span>
         </div>
         <div className={styles.previewList}>
-          <strong>Ajánlatkérések</strong>
+          <strong>Ajánlatkészítés</strong>
           <div className={styles.previewSearch}>⌕ &nbsp; Keresés...</div>
           {[0, 1, 2, 3].map((item) => <div className={styles.previewRow} key={item}><Icon name="mail" /><div><i /><i /></div><b>›</b></div>)}
         </div>
         <div className={styles.previewDetail}>
-          <strong>Ajánlatkérés</strong>
+          <strong>Munka</strong>
           <div className={styles.previewLines}><i /><i /><i /></div>
           <div className={styles.previewPicture}><Icon name="house" /></div>
           <div className={styles.previewButton}>✦ &nbsp; Ajánlat készítése</div>
@@ -86,7 +86,7 @@ export default function HomePage() {
         <div className={styles.heroCopy}>
           <h1>Mi az a <span>MIRA</span>?</h1>
           <h2>A kivitelezők intelligens asszisztense</h2>
-          <p>Gyorsabban, egyszerűbben készíthetsz ajánlatot a beérkező ajánlatkérésekből, a mesterséges intelligencia segítségével.</p>
+          <p>Gyorsabban, egyszerűbben készíthetsz ajánlatot a rögzített munka részleteiből vagy a Gmailből érkező ajánlatkérésekből, a mesterséges intelligencia segítségével.</p>
           <div className={styles.heroActions}><LoginLink /><a className={styles.learnMore} href="#elonyok">Tudj meg többet <Icon name="down" /></a></div>
         </div>
         <ProductPreview />
@@ -108,14 +108,14 @@ export default function HomePage() {
       </section>
 
       <section className={`${styles.cta} ${styles.container}`}>
-        <div className={styles.ctaContent}><h2>Dolgozz okosabban a <span>MIRA</span>-val!</h2><p>Legyen szó felújításról, építkezésről vagy bármilyen kivitelezési projektről, a MIRA segít egyszerűbben kezelni az ajánlatkéréseket.</p><LoginLink light /></div>
+        <div className={styles.ctaContent}><h2>Dolgozz okosabban a <span>MIRA</span>-val!</h2><p>Legyen szó felújításról, építkezésről vagy bármilyen kivitelezési projektről, a MIRA segít nyilvántartani a munkákat és elkészíteni az ajánlatokat.</p><LoginLink light /></div>
       </section>
 
       <section id="gyakori-kerdesek" className={`${styles.faq} ${styles.container}`}>
         <h2>Gyakori kérdések</h2>
         <div className={styles.faqGrid}>
-          <details><summary>Kinek készült a MIRA?</summary><p>Kivitelezőknek és építőipari vállalkozásoknak, akik egyszerűbben szeretnék kezelni az ajánlatkéréseket.</p></details>
-          <details><summary>Hogyan adhatok meg ajánlatkérést?</summary><p>Az ügyféltől kapott ajánlatkérést kézzel rögzítheted a MIRA-ban, majd az AI segít az ajánlat összeállításában.</p></details>
+          <details><summary>Kinek készült a MIRA?</summary><p>Kivitelezőknek és építőipari vállalkozásoknak, akik egyszerűbben szeretnék nyilvántartani a munkáikat és ajánlatokat készíteni.</p></details>
+          <details><summary>Hogyan vihetek fel egy munkát?</summary><p>Írd le a munka részleteit a MIRA-ban; az ügyfél e-mail-címét később, az ajánlat küldése előtt is megadhatod.</p></details>
           <details><summary>Elküldés előtt módosíthatom az ajánlatot?</summary><p>Igen. Az elkészült ajánlatot ellenőrizheted és szerkesztheted, mielőtt elküldöd az ügyfélnek.</p></details>
         </div>
       </section>

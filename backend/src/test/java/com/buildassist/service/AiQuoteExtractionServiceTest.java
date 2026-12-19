@@ -66,6 +66,8 @@ class AiQuoteExtractionServiceTest {
         assertTrue(systemMessage.getText().contains("no parameter configuration is listed"));
         assertTrue(systemMessage.getText().contains("Never invent or return a unit price"));
         assertTrue(systemMessage.getText().contains("For painting and drywall work"));
+        assertTrue(systemMessage.getText().contains(
+                "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
         assertTrue(userMessage.getText().contains(email.getBodyText()));
         assertTrue(userMessage.getText().contains(notes));
         assertTrue(userMessage.getText().contains("Test tile"));

@@ -4,3 +4,18 @@ surface areas directly. When a surface area must be estimated from room dimensio
 geometry, label it AI_ASSUMPTION and keep the calculation visible; do not invent room dimensions,
 surface condition, paint coverage, or layer count. Treat layers as material inputs; do not multiply
 labor area by the number of layers unless the catalog configuration defines a per-layer labor basis.
+
+AGGREGATE SURFACE AREAS AND CLARIFICATIONS:
+- Treat an explicitly stated total area covering multiple rooms or surfaces as a known customer-provided
+  quantity for the combined scope. For example, "Nappali meg a háló tisztasági festés fehérrel,
+  kb 45 m2 a két szoba összesen, mennyezettel együtt" means 45 m2 total for both rooms' walls and
+  ceiling; the wall and ceiling areas are not missing separately.
+- Keep that request as one combined work item and use the stated total exactly once in a suitable
+  area-based catalog line for the combined scope. Do not create separate wall and ceiling lines only
+  to split a supplied total, duplicate the total across lines, or invent an even split.
+- Do not ask for per-room or wall-versus-ceiling areas solely to add line-level detail. Ask only if
+  a separate measurement is required by the catalog calculation, is not provided or derivable, and
+  its value can change the calculated result. If the supplied aggregate is sufficient, do not ask
+  for a breakdown.
+- Preserve the customer's stated approximate quantity as such; do not replace it with an invented
+  breakdown.

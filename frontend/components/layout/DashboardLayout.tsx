@@ -8,7 +8,7 @@ import styles from "./DashboardLayout.module.css";
 
 const PAGE_TITLES: Record<string, string> = {
     "/dashboard": "Áttekintés",
-    "/dashboard/emails": "Ajánlatkérések",
+    "/dashboard/emails": "Ajánlatkészítés",
     "/dashboard/settings/catalog": "Árjegyzék és munkafázisok",
     "/dashboard/settings/company": "Céges beállítások",
 };
@@ -17,7 +17,7 @@ export function DashboardLayout({children}: Readonly<{children: React.ReactNode}
     const pathname = usePathname();
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const pageTitle = PAGE_TITLES[pathname] ?? (
-        pathname.startsWith("/emails/") ? "Ajánlatkérés részletei" : "Ajánlatkészítő"
+        pathname.startsWith("/emails/") ? "Munka részletei" : "Ajánlatkészítő"
     );
 
     useEffect(() => {
