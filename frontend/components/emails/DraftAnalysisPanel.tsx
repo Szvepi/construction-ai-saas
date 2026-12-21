@@ -454,6 +454,20 @@ export function DraftAnalysisPanel({
                                         const relatedQuoteLines = quoteSnapshot?.lineItems.filter(
                                             (candidate) => candidate.workId === work.workId,
                                         ) ?? [];
+                                        const relatedLineDetails = relatedQuoteLines.flatMap((quoteLine) => {
+                                            const lineItem = lineItems.find(
+                                                (candidate) => candidate.lineItemId === quoteLine.lineItemId,
+                                            );
+                                            if (!lineItem) return [];
+                                            return [{
+                                                lineId: quoteLine.lineItemId,
+                                                name: lineItem.name,
+                                                quantity: lineItem.quantity,
+                                                unit: lineItem.unit,
+                                                subtotal: quoteLine.netLineTotal ?? lineItem.subtotal,
+                                                chargeable: quoteLine.chargeable,
+                                            }];
+                                        });
                                         const calculationIssueDetails = Array.from(new Set(relatedQuoteLines.flatMap((line) => [
                                             ...line.calculationResult.issues.map((issue) => {
                                                 const reference = issue.reference;
@@ -485,15 +499,6 @@ export function DraftAnalysisPanel({
                                             && work.calculationStatus === "VALID"
                                             && (work.status === "NEEDS_REVIEW"
                                                 || (work.status === "INCLUDED" && !work.userConfirmed));
-                                        const linkedNames = (work.linkedLineItemIds ?? [])
-                                            .map((lineId) => ({
-                                                lineId,
-                                                name: lineItems.find((item) => item.lineItemId === lineId)?.name,
-                                            }))
-                                            .filter((line): line is {
-                                                lineId: string;
-                                                name: string
-                                            } => Boolean(line.name));
                                         return (
                                             <li key={work.workId}
                                                 className="rounded-lg border border-amber-100 bg-white p-3">
@@ -508,17 +513,29 @@ export function DraftAnalysisPanel({
                                                                 Mennyiség: {work.quantity} {work.unit}
                                                             </p>
                                                         )}
-                                                        {linkedNames.length > 0 && (
+                                                        {relatedLineDetails.length > 0 && (
                                                             <p className="mt-1 text-xs text-slate-500">
-                                                                Kapcsolódó sorok: {linkedNames.map((line, index) => (
+                                                            Ajánlati sorok: {relatedLineDetails.map((line, index) => (
                                                                 <span key={line.lineId}>
                                                                 {index > 0 ? ", " : ""}
                                                                     <a
                                                                         href={`#quote-line-${line.lineId}`}
                                                                         className="font-medium text-brand-700 underline underline-offset-2"
                                                                     >
-                                                                    {line.name}
+                                                                {line.name} – szerkesztés
                                                                 </a>
+                                                                {line.quantity !== null
+                                                                    ? ` · ${new Intl.NumberFormat("hu-HU", {
+                                                                        maximumFractionDigits: 2,
+                                                                    }).format(line.quantity)} ${line.unit}`
+                                                                    : ""}
+                                                                {line.chargeable && line.subtotal !== null
+                                                                    ? ` · nettó ${new Intl.NumberFormat("hu-HU", {
+                                                                        maximumFractionDigits: 0,
+                                                                    }).format(line.subtotal)} Ft`
+                                                                    : line.chargeable
+                                                                        ? " · a nettó sorösszeg még nem számítható ki"
+                                                                        : " · nem terheli az ajánlatot"}
                                                             </span>
                                                             ))}
                                                             </p>

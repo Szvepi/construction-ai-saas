@@ -78,6 +78,14 @@ public class EmailController {
         return emailService.updateRecipient(SecurityUtils.currentUserId(), id, request.customerEmail());
     }
 
+    @PatchMapping("/{id}/request-text")
+    public EmailDtos.UpdateManualRequestTextResponse updateManualRequestText(
+            @PathVariable Long id,
+            @RequestBody EmailDtos.UpdateManualRequestTextRequest request) {
+        return emailService.updateManualRequestText(
+                SecurityUtils.currentUserId(), id, request == null ? null : request.bodyText());
+    }
+
     @PostMapping("/{id}/refresh-body")
     public EmailDetailResponse refreshBody(@PathVariable Long id) {
         gmailFeatureGate.requireEnabled();

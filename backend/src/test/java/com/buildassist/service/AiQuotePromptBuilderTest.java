@@ -46,18 +46,21 @@ class AiQuotePromptBuilderTest {
     }
 
     @Test
-    void paintingGuidanceUsesCombinedAreasWithoutAskingForAnUnneededBreakdown() {
+    void paintingGuidanceSelectsOneRelevantCatalogItemForCombinedAreas() {
         String paintingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PAINTING, "FORMAT");
+        String normalizedPaintingPrompt = paintingPrompt.replaceAll("\\s+", " ");
         String generalPrompt = promptBuilder.buildSystemPrompt(TradeProfile.GENERAL, "FORMAT");
 
-        assertTrue(paintingPrompt.contains(
+        assertTrue(normalizedPaintingPrompt.contains(
                 "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
-        assertTrue(paintingPrompt.contains(
-                "means 45 m2 total for both rooms' walls and"));
-        assertTrue(paintingPrompt.contains(
-                "use the stated total exactly once in a suitable"));
-        assertTrue(paintingPrompt.contains(
-                "a separate measurement is required by the catalog calculation"));
+        assertTrue(normalizedPaintingPrompt.contains(
+                "select the single most relevant item with a compatible unit"));
+        assertTrue(normalizedPaintingPrompt.contains(
+                "choose the more relevant single item"));
+        assertTrue(normalizedPaintingPrompt.contains(
+                "Do not add a review warning or clarification just to tell the contractor"));
+        assertTrue(normalizedPaintingPrompt.contains(
+                "Create separate lines for different surfaces only when the customer explicitly asks"));
         assertTrue(generalPrompt.contains("Keep descriptions factual and trade-neutral."));
         assertFalse(generalPrompt.contains("kb 45 m2 a két szoba összesen, mennyezettel együtt"));
     }

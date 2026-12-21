@@ -306,6 +306,25 @@ public class EmailService {
         return new EmailDtos.UpdateRecipientResponse(email.getId(), recipient);
     }
 
+    @Transactional
+    public EmailDtos.UpdateManualRequestTextResponse updateManualRequestText(
+            Long userId, Long emailId, String bodyText) {
+        Email email = requireOwnedEmail(userId, emailId);
+        if (email.getSource() != EmailSource.MANUAL) {
+            throw new IllegalArgumentException("Gmailből érkezett levél szövege nem módosítható.");
+        }
+        if (bodyText == null || bodyText.isBlank()) {
+            throw new IllegalArgumentException("Az ajánlatkészítés szövege nem lehet üres.");
+        }
+        if (bodyText.length() > 50_000) {
+            throw new IllegalArgumentException("Az ajánlatkészítés szövege legfeljebb 50000 karakter lehet.");
+        }
+
+        email.setBodyText(bodyText.trim());
+        Email savedEmail = emailRepository.save(email);
+        return new EmailDtos.UpdateManualRequestTextResponse(savedEmail.getId(), savedEmail.getBodyText());
+    }
+
     private Email requireOwnedEmail(Long userId, Long emailId) {
         return emailRepository.findByIdAndUserId(emailId, userId)
                 .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))

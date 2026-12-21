@@ -25,7 +25,9 @@ export default function EmailDetailPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [bodyRefreshError, setBodyRefreshError] = useState<string | null>(null);
-    const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+    const [draftHasUnsavedChanges, setDraftHasUnsavedChanges] = useState(false);
+    const [sourceTextHasUnsavedChanges, setSourceTextHasUnsavedChanges] = useState(false);
+    const [sourceTextRevision, setSourceTextRevision] = useState(0);
     const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
     const [savingPendingNavigation, setSavingPendingNavigation] = useState(false);
     const [navigationSaveError, setNavigationSaveError] = useState<string | null>(null);
@@ -33,10 +35,16 @@ export default function EmailDetailPage() {
     const [scrollToPdfPreview, setScrollToPdfPreview] = useState(false);
     const [quoteProgress, setQuoteProgress] = useState<QuoteProgressData | null>(null);
     const pdfPreviewRef = useRef<HTMLElement | null>(null);
-    const savePendingChangesRef = useRef<(() => Promise<boolean>) | null>(null);
+    const draftSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+    const sourceTextSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+    const hasUnsavedChanges = draftHasUnsavedChanges || sourceTextHasUnsavedChanges;
 
-    const registerSavePendingChanges = useCallback((save: (() => Promise<boolean>) | null) => {
-        savePendingChangesRef.current = save;
+    const registerDraftSave = useCallback((save: (() => Promise<boolean>) | null) => {
+        draftSaveRef.current = save;
+    }, []);
+
+    const registerSourceTextSave = useCallback((save: (() => Promise<boolean>) | null) => {
+        sourceTextSaveRef.current = save;
     }, []);
 
     const handlePdfPreviewChange = useCallback((preview: PdfPreview | null, shouldScroll = false) => {
@@ -139,17 +147,19 @@ export default function EmailDetailPage() {
         setNavigationSaveError(null);
         setSavingPendingNavigation(true);
         try {
-            const savePendingChanges = savePendingChangesRef.current;
-            if (!savePendingChanges) {
+            const saveSourceText = sourceTextSaveRef.current;
+            const saveDraft = draftSaveRef.current;
+            if (!saveSourceText || !saveDraft) {
                 setNavigationSaveError("A mentés nem érhető el. Maradj az oldalon, hogy a módosításaid ne vesszenek el.");
                 return;
             }
-            if (!await savePendingChanges()) {
+            if (!await saveSourceText() || !await saveDraft()) {
                 setNavigationSaveError("A módosításokat nem sikerült menteni. Maradj az oldalon, és próbáld újra.");
                 return;
             }
 
-            setHasUnsavedChanges(false);
+            setSourceTextHasUnsavedChanges(false);
+            setDraftHasUnsavedChanges(false);
             setPendingNavigation(null);
             router.push(destination);
         } catch {
@@ -211,7 +221,12 @@ export default function EmailDetailPage() {
                         )}
 
                         <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(320px,0.85fr)_minmax(0,1.65fr)]">
-                            <EmailSourcePanel email={email}/>
+                            <EmailSourcePanel
+                                email={email}
+                                onDirtyChange={setSourceTextHasUnsavedChanges}
+                                onRegisterSave={registerSourceTextSave}
+                                onSourceTextSaved={() => setSourceTextRevision((revision) => revision + 1)}
+                            />
                             {email.replied ? (
                                 <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
                                     <h2 className="font-semibold text-emerald-900">A levél megválaszolva</h2>
@@ -224,8 +239,9 @@ export default function EmailDetailPage() {
                                     emailId={email.id}
                                     email={email}
                                     onSent={() => loadEmail()}
-                                    onDirtyChange={setHasUnsavedChanges}
-                                    onRegisterSave={registerSavePendingChanges}
+                                    onDirtyChange={setDraftHasUnsavedChanges}
+                                    onRegisterSave={registerDraftSave}
+                                    sourceTextRevision={sourceTextRevision}
                                     onPdfPreviewChange={handlePdfPreviewChange}
                                     onProgressChange={setQuoteProgress}
                                 />

@@ -31,6 +31,11 @@ export type EmailDetail = EmailSummary & {
   draftEmail?: GenerateDraftResponse | null;
 };
 
+export type UpdateManualRequestTextResponse = {
+  id: number;
+  bodyText: string;
+};
+
 export type AppFeatures = {
   gmailEnabled: boolean;
 };

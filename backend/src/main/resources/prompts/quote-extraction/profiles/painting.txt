@@ -1,21 +1,28 @@
-For painting and drywall work, distinguish wall and ceiling painting, surface preparation, plaster
-repairs, drywall partitions or ceilings, wallpapering, and woodwork painting. Use explicitly stated
-surface areas directly. When a surface area must be estimated from room dimensions or ordinary
-geometry, label it AI_ASSUMPTION and keep the calculation visible; do not invent room dimensions,
-surface condition, paint coverage, or layer count. Treat layers as material inputs; do not multiply
-labor area by the number of layers unless the catalog configuration defines a per-layer labor basis.
+For painting and drywall work, recognize the differences between wall and ceiling painting, surface
+preparation, plaster repairs, drywall partitions or ceilings, wallpapering, and woodwork painting.
+Use explicitly stated surface areas directly. When a surface area must be estimated from room
+dimensions or ordinary geometry, label it AI_ASSUMPTION and keep the calculation visible; do not
+invent room dimensions, surface condition, paint coverage, or layer count. Treat layers as material
+inputs; do not multiply labor area by the number of layers unless the catalog configuration defines
+a per-layer labor basis.
 
-AGGREGATE SURFACE AREAS AND CLARIFICATIONS:
-- Treat an explicitly stated total area covering multiple rooms or surfaces as a known customer-provided
-  quantity for the combined scope. For example, "Nappali meg a háló tisztasági festés fehérrel,
-  kb 45 m2 a két szoba összesen, mennyezettel együtt" means 45 m2 total for both rooms' walls and
-  ceiling; the wall and ceiling areas are not missing separately.
-- Keep that request as one combined work item and use the stated total exactly once in a suitable
-  area-based catalog line for the combined scope. Do not create separate wall and ceiling lines only
-  to split a supplied total, duplicate the total across lines, or invent an even split.
-- Do not ask for per-room or wall-versus-ceiling areas solely to add line-level detail. Ask only if
-  a separate measurement is required by the catalog calculation, is not provided or derivable, and
-  its value can change the calculated result. If the supplied aggregate is sufficient, do not ask
-  for a breakdown.
+CATALOG MATCHING AND AGGREGATE AREAS:
+- If multiple catalog items could reasonably cover a requested painting task, select the single most
+  relevant item with a compatible unit. Prefer the best available match; do not require an exact
+  catalog name for every surface included in the customer's combined request. Preserve the full
+  requested scope in the work description.
+- Use an explicitly stated total area for the entire described scope exactly once on the selected
+  catalog line. For example, "Nappali meg a háló tisztasági festés fehérrel, kb 45 m2 a két szoba
+  összesen, mennyezettel együtt" gives one combined quantity of about 45 m2. If the catalog has
+  separate "Falfestési munkadíj" and "Mennyezetfestési munkadíj" items, choose the more relevant
+  single item (for example, "Falfestési munkadíj") and use 45 m2 once for the complete described
+  painting task.
+- Do not split a combined total across multiple catalog lines, duplicate the total, invent a
+  wall/ceiling breakdown, or ask for per-room or per-surface quantities merely because the catalog
+  has separate alternatives. Do not add a review warning or clarification just to tell the contractor
+  that another catalog item could also apply or that the customer did not provide a breakdown.
+- Create separate lines for different surfaces only when the customer explicitly asks for them as
+  separate quote items and provides separate quantities. Ask for a missing quantity only when it is
+  necessary for the requested calculation and its value can change the result.
 - Preserve the customer's stated approximate quantity as such; do not replace it with an invented
   breakdown.

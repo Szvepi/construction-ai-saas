@@ -30,6 +30,7 @@ type Props = {
     onSent: () => void;
     onDirtyChange?: (dirty: boolean) => void;
     onRegisterSave?: (save: (() => Promise<boolean>) | null) => void;
+    sourceTextRevision: number;
     onPdfPreviewChange?: (preview: { url: string; draftId: number } | null, scrollToPreview?: boolean) => void;
     onProgressChange?: (progress: QuoteProgressData) => void;
 };
@@ -65,6 +66,7 @@ export function DraftPanel({
                                onSent,
                                onDirtyChange,
                                onRegisterSave,
+                               sourceTextRevision,
                                onPdfPreviewChange,
                                onProgressChange,
                            }: Props) {
@@ -152,20 +154,25 @@ export function DraftPanel({
         [lineItems],
     );
     const coverageItemsForReview = useMemo(() => coverageItems.filter((work) => {
-        if (work.status === "EXCLUDED" || work.status === "MISSING"
-            || (work.status === "NEEDS_REVIEW" && work.userConfirmed)) {
+        if (work.status === "EXCLUDED") {
             return true;
         }
-        if (work.recognitionStatus !== "MAPPED") {
-            return true;
-        }
+
         const snapshotWork = quoteSnapshot?.workItems.find((item) => item.workId === work.workId);
-        if (snapshotWork?.clarificationQuestions.some((question) => question.status !== "ANSWERED")) {
-            return true;
-        }
-        return !quoteSnapshot?.lineItems.some((line) =>
-            line.workId === work.workId && displayedQuoteLineIds.has(line.lineItemId));
-    }), [coverageItems, displayedQuoteLineIds, quoteSnapshot]);
+        const hasOpenClarification = snapshotWork?.clarificationQuestions
+            .some((question) => question.status !== "ANSWERED") ?? false;
+        const hasUnmappedLineToMap = catalogItems.length > 0
+            && (snapshotWork?.unmappedLines.length ?? 0) > 0;
+        const hasVisibleQuoteLine = quoteSnapshot?.lineItems.some((line) =>
+            line.workId === work.workId && displayedQuoteLineIds.has(line.lineItemId)) ?? false;
+        const canConfirmWork = work.linkedLineItemId !== null
+            && work.recognitionStatus === "MAPPED"
+            && work.calculationStatus === "VALID"
+            && (work.status === "NEEDS_REVIEW"
+                || (work.status === "INCLUDED" && !work.userConfirmed));
+
+        return hasOpenClarification || hasUnmappedLineToMap || hasVisibleQuoteLine || canConfirmWork;
+    }), [catalogItems.length, coverageItems, displayedQuoteLineIds, quoteSnapshot]);
     const openClarificationCount = (quoteSnapshot?.workItems ?? [])
         .filter((work) => !excludedWorkIds.has(work.workId))
         .reduce((count, work) => count + work.clarificationQuestions
@@ -180,6 +187,14 @@ export function DraftPanel({
     useEffect(() => {
         onDirtyChange?.(isDirty);
     }, [isDirty, onDirtyChange]);
+
+    useEffect(() => {
+        if (sourceTextRevision === 0) return;
+        setAnalysisFresh(false);
+        setPreviewGenerated(false);
+        setBody("");
+        setPdfUrl(null);
+    }, [sourceTextRevision]);
 
     useEffect(() => {
         const unresolvedWorkCount = coverageItemsForReview.filter((work) =>

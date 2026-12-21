@@ -266,6 +266,46 @@ class EmailServiceSearchTest {
     }
 
     @Test
+    void manualRequestTextCanBeUpdatedAndIsTrimmed() {
+        Email email = new Email();
+        email.setId(42L);
+        email.setSource(EmailSource.MANUAL);
+        email.setBodyText("Eredeti kérés");
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
+        when(emailRepository.save(email)).thenReturn(email);
+
+        var response = emailService.updateManualRequestText(5L, 42L, "  Eredeti kérés\nPlusz információ  ");
+
+        assertEquals(42L, response.id());
+        assertEquals("Eredeti kérés\nPlusz információ", response.bodyText());
+        assertEquals(response.bodyText(), email.getBodyText());
+        verify(emailRepository).save(email);
+    }
+
+    @Test
+    void manualRequestTextCannotBeUpdatedForGmailOrWithInvalidText() {
+        Email gmailEmail = new Email();
+        gmailEmail.setId(42L);
+        gmailEmail.setSource(EmailSource.GMAIL);
+        when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(gmailEmail));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> emailService.updateManualRequestText(5L, 42L, "Módosított szöveg"));
+        verify(emailRepository, never()).save(any(Email.class));
+
+        Email manualEmail = new Email();
+        manualEmail.setId(43L);
+        manualEmail.setSource(EmailSource.MANUAL);
+        when(emailRepository.findByIdAndUserId(43L, 5L)).thenReturn(Optional.of(manualEmail));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> emailService.updateManualRequestText(5L, 43L, "  "));
+        assertThrows(IllegalArgumentException.class,
+                () -> emailService.updateManualRequestText(5L, 43L, "a".repeat(50_001)));
+        verify(emailRepository, never()).save(manualEmail);
+    }
+
+    @Test
     void fullGmailResponseKeepsAiBodyButDoesNotPersistSpamBody() throws Exception {
         com.fasterxml.jackson.databind.JsonNode fullMessage = new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree("""

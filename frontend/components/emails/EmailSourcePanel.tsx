@@ -1,8 +1,15 @@
-import type {EmailDetail} from "@/lib/types";
+"use client";
+
+import {useEffect, useState} from "react";
+import type {EmailDetail, UpdateManualRequestTextResponse} from "@/lib/types";
+import {ApiError, apiFetch} from "@/lib/api";
 import {getSenderInitial} from "@/lib/email";
 
 type Props = {
     email: EmailDetail;
+    onDirtyChange?: (dirty: boolean) => void;
+    onRegisterSave?: (save: (() => Promise<boolean>) | null) => void;
+    onSourceTextSaved?: () => void;
 };
 
 const CATEGORY_LABELS: Record<EmailDetail["category"], string> = {
@@ -25,7 +32,62 @@ function formatDate(value: string): string {
     }).format(date);
 }
 
-export function EmailSourcePanel({email}: Props) {
+export function EmailSourcePanel({email, onDirtyChange, onRegisterSave, onSourceTextSaved}: Props) {
+    const [bodyText, setBodyText] = useState(email.bodyText);
+    const [savedBodyText, setSavedBodyText] = useState(email.bodyText);
+    const [editing, setEditing] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+    const isDirty = bodyText !== savedBodyText;
+
+    useEffect(() => {
+        setBodyText(email.bodyText);
+        setSavedBodyText(email.bodyText);
+        setEditing(false);
+        setError(null);
+        setSaveSuccess(null);
+    }, [email.id, email.bodyText]);
+
+    useEffect(() => {
+        onDirtyChange?.(email.source === "MANUAL" && isDirty);
+    }, [email.source, isDirty, onDirtyChange]);
+
+    async function saveRequestText(): Promise<boolean> {
+        if (email.source !== "MANUAL" || !isDirty || saving) return !isDirty;
+        if (!bodyText.trim()) {
+            setError("Az ajánlatkészítés szövege nem lehet üres.");
+            return false;
+        }
+
+        setSaving(true);
+        setError(null);
+        setSaveSuccess(null);
+        try {
+            const result = await apiFetch<UpdateManualRequestTextResponse>(
+                `/api/emails/${email.id}/request-text`,
+                {method: "PATCH", body: {bodyText}},
+            );
+            setBodyText(result.bodyText);
+            setSavedBodyText(result.bodyText);
+            setEditing(false);
+            setSaveSuccess("A szöveg mentésre került.");
+            onSourceTextSaved?.();
+            return true;
+        } catch (err) {
+            setError(err instanceof ApiError ? err.message : "A szöveg mentése sikertelen.");
+            return false;
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    useEffect(() => {
+        if (!onRegisterSave) return;
+        onRegisterSave(saveRequestText);
+        return () => onRegisterSave(null);
+    });
+
     return (
         <section
             className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.02] xl:sticky xl:top-20 xl:flex xl:max-h-[calc(100vh-7rem)] xl:flex-col">
@@ -61,13 +123,65 @@ export function EmailSourcePanel({email}: Props) {
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {email.source === "GMAIL" ? "Levél tartalma" : "Ajánlatkészítés szövege"}
                 </h2>
-                <div
-                    className="mt-3 max-h-[min(68vh,800px)] overflow-y-auto overscroll-contain xl:max-h-none xl:overflow-visible">
-                    <pre
-                        className="max-w-full whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
-                        {email.bodyText || "A levél nem tartalmaz megjeleníthető szöveget."}
-                    </pre>
-                </div>
+                {email.source === "MANUAL" && !editing && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setBodyText(savedBodyText);
+                            setEditing(true);
+                            setError(null);
+                            setSaveSuccess(null);
+                        }}
+                        className="mt-3 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                        Szerkesztés
+                    </button>
+                )}
+                {email.source === "MANUAL" && editing ? (
+                    <div className="mt-3">
+                        <textarea
+                            value={bodyText}
+                            onChange={(event) => setBodyText(event.target.value)}
+                            maxLength={50_000}
+                            rows={12}
+                            aria-label="Ajánlatkészítés szövege"
+                            className="w-full resize-y rounded-xl border border-slate-300 px-3 py-2 text-sm leading-6 text-slate-700 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
+                        />
+                        <p className="mt-1 text-right text-xs text-slate-500">
+                            {bodyText.length.toLocaleString("hu-HU")} / 50 000 karakter
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                onClick={() => void saveRequestText()}
+                                disabled={saving || !isDirty || !bodyText.trim()}
+                                className="rounded-lg bg-brand-700 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {saving ? "Mentés…" : "Mentés"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setBodyText(savedBodyText);
+                                    setEditing(false);
+                                    setError(null);
+                                }}
+                                disabled={saving}
+                                className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                Mégse
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="mt-3 max-h-[min(68vh,800px)] overflow-y-auto overscroll-contain xl:max-h-none xl:overflow-visible">
+                        <pre className="max-w-full whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
+                            {bodyText || "A levél nem tartalmaz megjeleníthető szöveget."}
+                        </pre>
+                    </div>
+                )}
+                {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
+                {saveSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">{saveSuccess}</p>}
             </div>
         </section>
     );

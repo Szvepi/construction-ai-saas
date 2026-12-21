@@ -59,6 +59,7 @@ class AiQuoteExtractionServiceTest {
         List<Message> messages = promptCaptor.getValue().getInstructions();
         Message systemMessage = messages.get(0);
         Message userMessage = messages.get(1);
+        String normalizedSystemPrompt = systemMessage.getText().replaceAll("\\s+", " ");
         assertTrue(systemMessage.getText().contains("\"client_name\": \"string or null\""));
         assertTrue(systemMessage.getText().contains("concise, professional Hungarian"));
         assertTrue(systemMessage.getText().contains("do not impose a fixed response-length limit"));
@@ -66,8 +67,12 @@ class AiQuoteExtractionServiceTest {
         assertTrue(systemMessage.getText().contains("no parameter configuration is listed"));
         assertTrue(systemMessage.getText().contains("Never invent or return a unit price"));
         assertTrue(systemMessage.getText().contains("For painting and drywall work"));
-        assertTrue(systemMessage.getText().contains(
+        assertTrue(normalizedSystemPrompt.contains(
                 "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
+        assertTrue(normalizedSystemPrompt.contains(
+                "select the single most relevant item with a compatible unit"));
+        assertTrue(normalizedSystemPrompt.contains(
+                "Do not add a review warning or clarification just to tell the contractor"));
         assertTrue(userMessage.getText().contains(email.getBodyText()));
         assertTrue(userMessage.getText().contains(notes));
         assertTrue(userMessage.getText().contains("Test tile"));

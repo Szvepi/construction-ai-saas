@@ -116,6 +116,12 @@ public final class EmailDtos {
     public record UpdateRecipientResponse(Long id, String customerEmail) {
     }
 
+    public record UpdateManualRequestTextRequest(String bodyText) {
+    }
+
+    public record UpdateManualRequestTextResponse(Long id, String bodyText) {
+    }
+
     public record ReclassificationResponse(int queued) {
     }
 }
