@@ -301,8 +301,14 @@ public final class DraftQuoteLineEditor {
         if (constraint == null) {
             return;
         }
-        Quantity converted = new Quantity(value, QuantityUnit.fromCode(unit))
-                .convertTo(QuantityUnit.fromCode(constraint.unit()));
+        Quantity converted;
+        try {
+            converted = new Quantity(value, QuantityUnit.fromCode(unit))
+                    .convertTo(QuantityUnit.fromCode(constraint.unit()));
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException(
+                    CalculationParameterLabels.incompatibleUnitMessage(id, unit, constraint.unit()), exception);
+        }
         if ((constraint.minimum() != null && converted.value().compareTo(constraint.minimum()) < 0)
                 || (constraint.maximum() != null && converted.value().compareTo(constraint.maximum()) > 0)) {
             throw new IllegalArgumentException("A megadott paraméter kívül esik a katalógusban rögzített tartományon.");

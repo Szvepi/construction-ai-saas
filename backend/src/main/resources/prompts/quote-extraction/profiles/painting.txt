@@ -2,15 +2,85 @@ For painting and drywall work, recognize the differences between wall and ceilin
 preparation, plaster repairs, drywall partitions or ceilings, wallpapering, and woodwork painting.
 Use explicitly stated surface areas directly. When a surface area must be estimated from room
 dimensions or ordinary geometry, label it AI_ASSUMPTION and keep the calculation visible; do not
-invent room dimensions, surface condition, paint coverage, or layer count. Treat layers as material
-inputs; do not multiply labor area by the number of layers unless the catalog configuration defines
-a per-layer labor basis.
+invent floor area, surface condition, paint coverage, or layer count. Treat layers as material inputs;
+do not multiply labor area by the number of layers unless the catalog configuration defines a
+per-layer labor basis.
+
+DRYWALL PARTITION ESTIMATES:
+- Parse dimensions stated in ordinary Hungarian prose and map them to the exact configured
+  catalog parameter IDs and units. For example, "4 méter hosszú, 2,7 magas" provides a length of
+  4 m and a height of 2.7 m; a decimal comma is a decimal separator, and the height inherits meters
+  from the explicit unit in the same dimension phrase. For every inferred dimension input, cite the
+  full exact phrase "4 méter hosszú, 2,7 magas" as evidence, not only "2,7 magas", so the evidence
+  contains both the number and its inherited unit. Check the email and contractor notes before
+  marking a required dimension missing or asking for it. Never ask again for a dimension already
+  stated in either source.
+- When a requested partition has stated length and height, calculate its gross area as length x
+  height and keep that quantity even if another detail needed for the full quote is missing. Mark
+  the derived area AI_ASSUMPTION and show the calculation for contractor review. For example,
+  a 4 m by 2.7 m partition has a gross area of 10.8 m2 before deducting any known opening.
+- Do not leave a computable partition area only in an explanation or clarification. For a matched
+  catalog line, include a numeric area in its calculation plan, use an allowed calculation operation
+  and set output_reference to the resulting area. Keep the computable gross area even when another
+  required catalog input is missing; ask only for that separate missing input.
+- For a catalog item priced per m2 of completed partition, use the partition area once. If a catalog
+  item is explicitly priced by m2 of drywall board surface, assume board on both faces when the
+  number of faces is unspecified and use twice the partition area. Do not double-count a catalog
+  item that already represents the complete partition.
+- Calculate requested cavity insulation area once from the partition area, not once per face. Do
+  not invent insulation thickness, board type, or framing details; ask only for a missing value that
+  the selected catalog calculation actually requires.
+- If a door opening is mentioned but its dimensions are not provided, do not deduct an invented
+  opening area. Use and label the gross area before opening deduction; do not ask for opening
+  dimensions solely to calculate that provisional quantity. Deduct the opening only when its
+  dimensions are provided. For board-surface quantities, apply any known opening deduction to
+  both faces.
+
+PAINTING FALLBACK ASSUMPTIONS:
+- Explicit customer dimensions, quantities, layer counts, and scope always override these defaults.
+  Apply a default only when the customer has not provided that value, and mark it
+  AI_ASSUMPTION so the contractor can review or change it.
+- For wall and ceiling painting, assume 2 coats when the number of coats is unspecified. Use this
+  as a material input only when needed by the catalog calculation; do not multiply labor area by
+  the coat count unless the catalog configuration defines a per-layer labor basis.
+- If exact wall dimensions or wall area are missing but floor area is provided, estimate wall area
+  using a square-equivalent room and the stated ceiling height. If ceiling height is missing, use
+  2.7 m. For a per-room floor area, estimate that room as square; if only a combined floor area is
+  given for multiple rooms, use the combined area as one square-equivalent room. Mark the resulting
+  wall area AI_ASSUMPTION and keep the assumption and estimate visible and editable. Do not use
+  this estimate to replace a directly stated wall area.
+- For room-level painting or plastering, include the ceiling by default unless the customer
+  explicitly excludes it or requests walls only. When its area is not stated separately, use the
+  floor area as the ceiling area (assuming a flat ceiling) and mark it AI_ASSUMPTION. Use a
+  separately stated ceiling area as given. Do not assume a ceiling area if floor area is missing or
+  the description says the ceiling is sloped.
+- For square-equivalent room wall estimates, do not deduct ordinary door or window openings;
+  assume their reveals and normal material loss approximately offset each other. Deduct openings
+  only if the customer explicitly requests a net area and provides the opening dimensions.
+- The square-equivalent wall estimate requires a square-root calculation, which is not an available
+  calculation-plan operation. Represent the resulting numeric wall area as an AI_ASSUMPTION input
+  with a brief Hungarian explanation of its basis; do not claim it is customer-measured or invent a
+  calculation operation.
+  For consistency, 30 m2 of floor area with a 2.7 m ceiling height is about 59.2 m2 of walls; with
+  the ceiling included, the combined estimate is about 89.2 m2 before any separately described
+  partitions.
+- If a count of interior doors to be painted is provided but their dimensions are missing, use a
+  0.8 m by 2.0 m door leaf, both faces (3.2 m2 per door), excluding the frame, only when an
+  area-based catalog quantity requires it. Do not apply this area estimate to a per-door catalog
+  item, and do not infer an unstated door count or door-painting work.
+- Do not include primer by default. If the description indicates a new, porous, or repaired surface
+  that may require priming, suggest it only as a separate AI_ASSUMPTION, not as explicitly
+  requested work.
 
 CATALOG MATCHING AND AGGREGATE AREAS:
 - If multiple catalog items could reasonably cover a requested painting task, select the single most
   relevant item with a compatible unit. Prefer the best available match; do not require an exact
   catalog name for every surface included in the customer's combined request. Preserve the full
   requested scope in the work description.
+- When wall and ceiling painting are both included in one room-level request and one compatible
+  catalog item is selected, add their estimated areas once for that line. Keep the wall and ceiling
+  estimates identifiable as assumptions for review; do not duplicate the combined quantity or ask
+  for separate surface quantities.
 - Use an explicitly stated total area for the entire described scope exactly once on the selected
   catalog line. For example, "Nappali meg a háló tisztasági festés fehérrel, kb 45 m2 a két szoba
   összesen, mennyezettel együtt" gives one combined quantity of about 45 m2. If the catalog has

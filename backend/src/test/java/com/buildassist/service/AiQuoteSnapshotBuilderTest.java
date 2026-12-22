@@ -100,6 +100,57 @@ class AiQuoteSnapshotBuilderTest {
     }
 
     @Test
+    void acceptsAHeightWithoutRepeatedUnitWhenEvidenceCitesTheFullDimensionPhrase() {
+        String evidence = "4 méter hosszú, 2,7 magas";
+        String email = evidence + " gipszkarton válaszfal.";
+        CatalogItem catalogItem = item(99L, "Gipszkarton válaszfal", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", config(Set.of(CalculationOperation.AREA), Map.of(), null));
+        List<AiQuoteDtos.InputProposal> inputs = List.of(
+                input("length", "4", "m", "CUSTOMER_EMAIL", evidence),
+                input("height", "2.7", "m", "CUSTOMER_EMAIL", evidence));
+        AiQuoteDtos.LineProposal line = line(
+                "partition-line", 99L, inputs,
+                List.of(step("area", "AREA", List.of("length", "height"), "m2")),
+                "area", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "partition", "Gipszkarton válaszfal", evidence, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot quoteLine = line(result.snapshot(), 99L, "partition");
+        assertEquals(CalculationStatus.VALID, quoteLine.calculationResult().status());
+        assertDecimal("10.8", quoteLine.requiredQuantity().value());
+        assertTrue(result.snapshot().workItems().getFirst().clarificationQuestions().isEmpty());
+    }
+
+    @Test
+    void incompatibleCatalogParameterUnitInvalidatesTheEstimateBeforeApproval() {
+        String email = "30 m2 fal előkészítés.";
+        CatalogCalculationConfig config = new CatalogCalculationConfig(
+                Set.of(CalculationOperation.DIRECT), Map.of(),
+                Map.of("area", new CatalogParameterConstraint("m", true, null, null)),
+                null, null);
+        CatalogItem catalogItem = item(
+                100L, "Fal előkészítés", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", config);
+        AiQuoteDtos.LineProposal line = directLine(
+                "prep-line", 100L, "area", "30", "m2", email, "m2");
+        AiQuoteDtos.WorkProposal work = work(
+                "prep", "Fal előkészítés", email, null, null, List.of(line));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot quoteLine = line(result.snapshot(), 100L, "prep");
+        assertEquals(CalculationStatus.INVALID, quoteLine.calculationResult().status());
+        assertNull(quoteLine.requiredQuantity());
+        assertTrue(quoteLine.calculationResult().issues().getFirst().message().contains("Terület"));
+        assertTrue(quoteLine.calculationResult().issues().getFirst().message().contains("m²"));
+        assertTrue(quoteLine.calculationResult().issues().getFirst().message().contains("(m)"));
+    }
+
+    @Test
     void repairsAnInvalidAiOutputReferenceWhenThePlanHasOneTerminalStep() {
         String email = "18 m² fal festése.";
         CatalogItem catalogItem = item(91L, "Falfestés", "m2", CatalogItemType.LABOR,

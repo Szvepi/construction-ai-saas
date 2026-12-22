@@ -825,10 +825,15 @@ public final class AiQuoteSnapshotBuilder {
                     canonicalizeSupportedUnit(step.outputUnit()), step.scale(), roundingMode));
         }
 
-        validateParameterValues(inputs, config, reviewReasons);
+        List<String> incompatibleParameterUnits = validateParameterValues(inputs, config, reviewReasons);
         CalculationPlan plan = planValidator.normalizeUnambiguousOutputReference(
                 new CalculationPlan(inputs, steps, proposal.outputReference(),
                         boundedStrings(reviewReasons, 32)));
+        if (!incompatibleParameterUnits.isEmpty()) {
+            return new PlanPreparation(plan, invalidResult(
+                    "INCOMPATIBLE_PARAMETER_UNIT",
+                    String.join(" ", incompatibleParameterUnits), proposal.outputReference()));
+        }
         if (invalidClaim || invalidOperation) {
             return new PlanPreparation(plan, invalidResult(
                     invalidClaim ? "UNVERIFIED_PROVENANCE" : "OPERATION_NOT_ALLOWED",
@@ -915,10 +920,11 @@ public final class AiQuoteSnapshotBuilder {
         return layerInputIds.stream().anyMatch(outputInputs::contains);
     }
 
-    private void validateParameterValues(
+    private List<String> validateParameterValues(
             List<CalculationInput> inputs,
             CatalogCalculationConfig config,
             List<String> reviewReasons) {
+        List<String> incompatibleUnits = new ArrayList<>();
         for (CalculationInput input : inputs) {
             CatalogParameterConstraint constraint = config.parameterConstraints().get(input.id());
             if (constraint == null || input.value() == null || input.unit() == null) {
@@ -933,10 +939,13 @@ public final class AiQuoteSnapshotBuilder {
                             + input.id() + ".");
                 }
             } catch (IllegalArgumentException exception) {
-                reviewReasons.add("A bemenet mértékegysége nem kompatibilis a katalógusparaméterrel: "
-                        + input.id() + ".");
+                String reason = CalculationParameterLabels.incompatibleUnitMessage(
+                        input.id(), input.unit(), constraint.unit());
+                reviewReasons.add(reason);
+                incompatibleUnits.add(reason);
             }
         }
+        return List.copyOf(incompatibleUnits);
     }
 
     private CalculationPlan appendMaterialAllowance(

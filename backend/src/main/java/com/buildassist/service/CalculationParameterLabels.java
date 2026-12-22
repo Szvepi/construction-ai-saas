@@ -11,7 +11,9 @@ public final class CalculationParameterLabels {
             Map.entry("surfacearea", "Felület"),
             Map.entry("floorarea", "Alapterület"),
             Map.entry("wallarea", "Falfelület"),
+            Map.entry("wallareaest", "Falfelület"),
             Map.entry("ceilingarea", "Mennyezet területe"),
+            Map.entry("ceilingareaest", "Mennyezet területe"),
             Map.entry("openingarea", "Nyílászárók összterülete"),
             Map.entry("thickness", "Rétegvastagság"),
             Map.entry("layerthickness", "Rétegvastagság"),
@@ -76,6 +78,12 @@ public final class CalculationParameterLabels {
         String phrase = CLARIFICATION_PHRASES.getOrDefault(
                 normalize(id), "a szükséges méretet vagy mennyiséget");
         return "Kérlek add meg " + phrase + " (" + displayUnit(unit) + ").";
+    }
+
+    public static String incompatibleUnitMessage(String id, String inputUnit, String configuredUnit) {
+        return "A(z) " + displayLabel(id) + " bemeneti mértékegysége ("
+                + displayUnit(inputUnit) + ") nem kompatibilis a katalógustételben beállított ("
+                + displayUnit(configuredUnit) + ") mértékegységgel. Ellenőrizd a katalógustétel beállítását.";
     }
 
     private static String normalize(String id) {

@@ -156,9 +156,19 @@ export function QuoteLineItemsEditor({
                         const status = line?.calculationResult.status;
                         const hasInferredParameters = item.calculationParameters?.some((parameter) =>
                             parameter.source === "AI_INFERENCE") ?? false;
-                        const needsApproval = item.calculationParameters?.some((parameter) =>
-                                parameter.source === "AI_ASSUMPTION" && !parameter.rejected)
-                            || Boolean(line?.assumptions.length);
+                        const hasUnapprovedAssumptions = item.calculationParameters?.some((parameter) =>
+                            parameter.source === "AI_ASSUMPTION"
+                            && !parameter.rejected
+                            && !parameter.approved
+                            && parameter.value !== null) ?? false;
+                        const hasMissingParameters = item.calculationParameters?.some((parameter) =>
+                            parameter.value === null) ?? false;
+                        const needsApproval = hasUnapprovedAssumptions
+                            || hasMissingParameters
+                            || (Boolean(line?.assumptions.length) && !item.assumptionsApproved);
+                        const assumptionsApproved = Boolean(item.assumptionsApproved)
+                            && !hasUnapprovedAssumptions
+                            && !hasMissingParameters;
                         const inferenceOnly = hasInferredParameters && !needsApproval;
                         const expandedLine = expanded[item.lineItemId ?? String(index)] ?? false;
                         const editingThisLine = editingManual?.id === item.lineItemId ? editingManual : null;
@@ -368,18 +378,22 @@ export function QuoteLineItemsEditor({
                                         || parameter.source === "AI_INFERENCE"
                                         || parameter.value == null)
                                     || Boolean(line?.assumptions.length)) && (
-                                    <div className={`mt-4 rounded-lg border p-3 ${
+                                    <details open={!assumptionsApproved}
+                                             className={`mt-4 rounded-lg border p-3 ${
                                         inferenceOnly
                                             ? "border-blue-200 bg-blue-50/70"
                                             : "border-amber-200 bg-amber-50/70"
                                     }`}>
-                                        <p className={`text-sm font-semibold ${
+                                        <summary className={`cursor-pointer text-sm font-semibold ${
                                             inferenceOnly ? "text-blue-950" : "text-amber-950"
                                         }`}>
                                             {inferenceOnly
                                                 ? "AI-következtetés – szerkeszthető kiinduló adat"
-                                                : "Kalkulációs adatok ellenőrzése"}
-                                        </p>
+                                                : assumptionsApproved
+                                                    ? "Kalkulációs adatok – jóváhagyva"
+                                                    : "Kalkulációs adatok ellenőrzése"}
+                                        </summary>
+                                        <div className="mt-2">
                                         {line?.assumptions.length ? (
                                             <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">
                                                 {line.assumptions.map((assumption, assumptionIndex) => (
@@ -443,26 +457,10 @@ export function QuoteLineItemsEditor({
                                                     Elutasított feltételezés; adj meg tényleges értéket.
                                                 </p>
                                             ) : null)}
-                                    </div>
-                                )}
-
-                                {line?.calculationPlan && line.calculationResult.trace.length > 0 && (
-                                    <details className="mt-3 text-xs text-slate-600">
-                                        <summary className="cursor-pointer font-medium text-slate-700">
-                                            Számítás részletei
-                                        </summary>
-                                        <ol className="mt-2 list-inside list-decimal space-y-1">
-                                            {line.calculationResult.trace.map((step) => (
-                                                <li key={step.stepId}>
-                                                    {step.operation === "AREA" ? "Terület" : step.operation === "VOLUME"
-                                                        ? "Térfogat" : step.operation === "PERIMETER"
-                                                            ? "Kerület" : "Mennyiség"}
-                                                    {step.result ? `: ${formatQuantity(step.result.value, step.result.unit)}` : ""}
-                                                </li>
-                                            ))}
-                                        </ol>
+                                        </div>
                                     </details>
                                 )}
+
                             </article>
                         );
                     })}
