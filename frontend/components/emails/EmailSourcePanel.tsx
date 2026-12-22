@@ -120,23 +120,34 @@ export function EmailSourcePanel({email, onDirtyChange, onRegisterSave, onSource
                 </div>
             </div>
             <div className="p-5 sm:p-6 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    {email.source === "GMAIL" ? "Levél tartalma" : "Ajánlatkészítés szövege"}
-                </h2>
-                {email.source === "MANUAL" && !editing && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setBodyText(savedBodyText);
-                            setEditing(true);
-                            setError(null);
-                            setSaveSuccess(null);
-                        }}
-                        className="mt-3 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                        Szerkesztés
-                    </button>
-                )}
+                <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        {email.source === "GMAIL" ? "Levél tartalma" : "Ajánlatkészítés szövege"}
+                    </h2>
+                    {email.source === "MANUAL" && !editing && (
+                        <button
+                            type="button"
+                            aria-label="Ajánlatkészítés szövegének szerkesztése"
+                            title="Szerkesztés"
+                            disabled={saving}
+                            onClick={() => {
+                                setBodyText(savedBodyText);
+                                setEditing(true);
+                                setError(null);
+                                setSaveSuccess(null);
+                            }}
+                            className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:opacity-50"
+                        >
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+                                 strokeLinejoin="round" className="h-5 w-5">
+                                <path d="m4 20 4.5-1L20 7.5 16.5 4 5 15.5 4 20Z"/>
+                                <path d="m14.5 6 3.5 3.5"/>
+                                <path d="M4 20h4"/>
+                            </svg>
+                        </button>
+                    )}
+                </div>
                 {email.source === "MANUAL" && editing ? (
                     <div className="mt-3">
                         <textarea

@@ -10,6 +10,8 @@ import {Button} from "@/components/ui/Button";
 import {ConfirmationDialog} from "@/components/ui/ConfirmationDialog";
 import {InfoIcon} from "@/components/ui/InfoIcon";
 import {CatalogInfoBanner} from "@/components/catalog/CatalogInfoBanner";
+import {UnitSelect} from "@/components/ui/UnitSelect";
+import {UNIT_LABELS} from "@/lib/catalogUnits";
 
 type FormData = {
     name: string;
@@ -140,7 +142,6 @@ const PRESETS: Record<PresetType, { title: string; icon: string; items: PresetIt
     },
 };
 
-const UNITS = ["m2", "m3", "m", "cm", "l", "db", "kg", "h", "alkalom"];
 const ITEM_TYPE_LABELS: Record<CatalogItemType, string> = {
     MATERIAL: "Anyag",
     LABOR: "Munkadíj",
@@ -194,29 +195,6 @@ const ITEM_TYPE_OPTIONS: {
         preview: "Nettó egyéb díj az adott mértékegységre.",
     },
 ];
-const UNIT_LABELS: Record<string, string> = {
-    m2: "m²",
-    m3: "m³",
-    m: "fm",
-    cm: "cm",
-    l: "l",
-    db: "db",
-    kg: "kg",
-    h: "óra",
-    alkalom: "alkalom",
-};
-const UNIT_DESCRIPTIONS: Record<string, string> = {
-    m2: "négyzetméter",
-    m3: "köbméter",
-    m: "folyóméter",
-    cm: "centiméter",
-    l: "liter",
-    db: "darab",
-    kg: "kilogramm",
-    h: "munkaóra",
-    alkalom: "alkalom",
-};
-
 function formatPrice(value: number): string {
     return value.toLocaleString("hu-HU", {maximumFractionDigits: 2});
 }
@@ -670,12 +648,12 @@ export default function CatalogSettingsPage() {
                                                    className="block text-sm font-medium text-slate-700">
                                                 Mértékegység *
                                             </label>
-                                            <select
+                                            <UnitSelect
                                                 id="catalog-item-unit"
                                                 required
+                                                allowEmpty
                                                 value={formData.unit}
-                                                onChange={(e) => {
-                                                    const nextUnit = e.target.value;
+                                                onChange={(nextUnit) => {
                                                     const previousPackageSize = formData.calculationConfig
                                                         ?.defaultParameters.package_size;
                                                     const previousCoverage = formData.calculationConfig
@@ -694,15 +672,7 @@ export default function CatalogSettingsPage() {
                                                     });
                                                 }}
                                                 className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                            >
-                                                {UNITS.map((unit) => (
-                                                    <option key={unit} value={unit}>
-                                                        {UNIT_DESCRIPTIONS[unit] === unit
-                                                            ? UNIT_LABELS[unit]
-                                                            : `${UNIT_LABELS[unit]} – ${UNIT_DESCRIPTIONS[unit]}`}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                            />
                                             <p className="mt-1 text-xs text-slate-500">
                                                 Válaszd ki, milyen egységben számolod el ezt a tételt.
                                             </p>

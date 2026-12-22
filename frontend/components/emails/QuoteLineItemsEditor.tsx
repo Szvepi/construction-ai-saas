@@ -1,23 +1,33 @@
 import {useState} from "react";
-import type {CatalogItemType, DraftLineItem, DraftQuoteSnapshot} from "@/lib/types";
-import {parameterLabel} from "@/lib/quoteParameters";
+import type {
+    CatalogItemType,
+    ClarificationAction,
+    CoverageStatus,
+    CoverageWarning,
+    CoverageWorkItem,
+    DraftLineItem,
+    DraftQuoteSnapshot,
+    SettlementMode,
+} from "@/lib/types";
 import {Button} from "@/components/ui/Button";
 import {InfoIcon} from "@/components/ui/InfoIcon";
+import {UnitSelect} from "@/components/ui/UnitSelect";
+import {QuoteLineReview} from "@/components/emails/QuoteLineReview";
 
 type Props = {
     lineItems: DraftLineItem[];
     quoteSnapshot: DraftQuoteSnapshot | null;
+    coverageItems: CoverageWorkItem[];
+    coverageWarnings: CoverageWarning[];
+    settlementModeOverrides: Record<string, SettlementMode>;
+    analysisFresh: boolean;
     busy: boolean;
     onUpdateQuantity: (index: number, value: string) => void;
     onUpdateUnitPrice: (index: number, value: string) => void;
     onUpdatePriceReason: (index: number, value: string) => void;
-    onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
-    onApproveAssumptions: (lineIndex: number, approved: boolean) => void;
-    onApproveAllAssumptions: () => void;
-    onRejectAssumption: (lineIndex: number, parameterIndex: number) => void;
     onAddManualLine: (input: {
         name: string; quantity: number; unit: string; netUnitPrice: number;
-        itemType: CatalogItemType; workId?: string;
+        itemType: CatalogItemType; workId?: string; unmappedId?: string;
     }) => void;
     onDeleteAiRecommendation: (workId: string) => void;
     onUpdateManualLine: (lineItemId: string, input: {
@@ -25,6 +35,14 @@ type Props = {
         itemType: CatalogItemType;
     }) => void;
     onDeleteLine: (lineItemId: string) => void;
+    onSetWorkDecision: (workId: string, status: CoverageStatus, lineItemId?: string) => void;
+    onApproveEstimate: (workId: string) => void;
+    onAcknowledgeWarning: (warningId: string, acknowledged: boolean) => void;
+    onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
+    onUpdateSettlementMode: (workId: string, mode: SettlementMode, warningId: string) => void;
+    onResolveClarification: (
+        clarificationId: string, action: ClarificationAction, value?: number
+    ) => void;
 };
 
 const inputClassName = "w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 outline-none transition focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-50";
@@ -35,46 +53,39 @@ function formatCurrency(value: number | null): string {
         : `${new Intl.NumberFormat("hu-HU", {maximumFractionDigits: 0}).format(value)} Ft`;
 }
 
-function formatQuantityUnit(unit: string): string {
-    const labels: Record<string, string> = {
-        MILLIMETER: "mm",
-        CENTIMETER: "cm",
-        METER: "m",
-        SQUARE_METER: "m²",
-        CUBIC_METER: "m³",
-        LITER: "l",
-        SQUARE_METER_PER_LITER: "m²/l",
-        EACH: "db",
-        PERCENT: "%",
-        SCALAR: "",
-        KILOGRAM: "kg",
-        HOUR: "óra",
-    };
-    return labels[unit] ?? unit;
-}
-
-function formatQuantity(value: number, unit: string): string {
-    const formattedUnit = formatQuantityUnit(unit);
-    return `${value}${formattedUnit ? ` ${formattedUnit}` : ""}`;
+function settlementModeFromValue(value: string): SettlementMode | null {
+    switch (value) {
+        case "MATERIAL_AND_LABOR":
+        case "LABOR_ONLY":
+        case "CUSTOMER_SUPPLIED_MATERIAL":
+            return value;
+        default:
+            return null;
+    }
 }
 
 export function QuoteLineItemsEditor({
                                          lineItems,
                                          quoteSnapshot,
+                                         coverageItems,
+                                         coverageWarnings,
+                                         settlementModeOverrides,
+                                         analysisFresh,
                                          busy,
                                          onUpdateQuantity,
                                          onUpdateUnitPrice,
                                          onUpdatePriceReason,
-                                         onUpdateParameter,
-                                         onApproveAssumptions,
-                                         onApproveAllAssumptions,
-                                         onRejectAssumption,
                                          onAddManualLine,
                                          onDeleteAiRecommendation,
                                          onUpdateManualLine,
                                          onDeleteLine,
+                                         onSetWorkDecision,
+                                         onApproveEstimate,
+                                         onAcknowledgeWarning,
+                                         onUpdateParameter,
+                                         onUpdateSettlementMode,
+                                         onResolveClarification,
                                      }: Props) {
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
     const [manualName, setManualName] = useState("");
     const [manualQuantity, setManualQuantity] = useState("1");
     const [manualUnit, setManualUnit] = useState("db");
@@ -84,23 +95,60 @@ export function QuoteLineItemsEditor({
     const [editingManual, setEditingManual] = useState<{
         id: string; name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType;
     } | null>(null);
-    const [aiRecommendationDrafts, setAiRecommendationDrafts] = useState<Record<string, {
+    const [manualLineDrafts, setManualLineDrafts] = useState<Record<string, {
         name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType;
     }>>({});
     const aiRecommendations = quoteSnapshot?.workItems.filter((work) =>
         !work.explicitlyRequested && work.recognitionStatus === "NEEDS_REVIEW") ?? [];
+    const displayedWorkIds = new Set(lineItems.flatMap((item) => {
+        const line = quoteSnapshot?.lineItems.find((candidate) => candidate.lineItemId === item.lineItemId);
+        return line ? [line.workId] : [];
+    }));
+    const workItemsNeedingManualLines = coverageItems.filter((work) => {
+        const snapshotWork = quoteSnapshot?.workItems.find((candidate) => candidate.workId === work.workId);
+        const hasUnmappedLines = (snapshotWork?.unmappedLines.length ?? 0) > 0;
+        return (hasUnmappedLines || !displayedWorkIds.has(work.workId))
+            && !(snapshotWork && !snapshotWork.explicitlyRequested
+                && snapshotWork.recognitionStatus === "NEEDS_REVIEW");
+    });
+    const warningIdsShownWithLines = new Set(coverageWarnings.filter((warning) =>
+        lineItems.some((item) => {
+            const line = quoteSnapshot?.lineItems.find((candidate) =>
+                candidate.lineItemId === item.lineItemId);
+            return line?.calculationPlan?.reviewReasons.includes(warning.text)
+                || (warning.text.includes("0 Ft") && line?.chargeable
+                    && line.catalogItem?.netSellingUnitPrice === 0);
+        }))
+        .map((warning) => warning.warningId));
+    const warningIdsShownWithUnassignedWorks = new Set(coverageWarnings.filter((warning) =>
+        workItemsNeedingManualLines.some((work) =>
+            quoteSnapshot?.lineItems.some((line) =>
+                line.workId === work.workId && line.calculationPlan?.reviewReasons.includes(warning.text))))
+        .map((warning) => warning.warningId));
+    const standaloneWarnings = coverageWarnings.filter((warning) =>
+        !warningIdsShownWithLines.has(warning.warningId)
+        && !warningIdsShownWithUnassignedWorks.has(warning.warningId));
 
-    function aiRecommendationDraft(workId: string, name: string) {
-        return aiRecommendationDrafts[workId] ?? {
-            name, quantity: "", unit: "", price: "", itemType: "OTHER" as CatalogItemType,
+    function manualLineDraft(
+        key: string,
+        name: string,
+        quantity: number | null = null,
+        unit: string | null = null,
+    ) {
+        return manualLineDrafts[key] ?? {
+            name,
+            quantity: quantity == null ? "" : String(quantity),
+            unit: unit ?? "",
+            price: "",
+            itemType: "OTHER" as CatalogItemType,
         };
     }
 
-    function updateAiRecommendationDraft(
-        workId: string,
+    function updateManualLineDraft(
+        key: string,
         draft: { name: string; quantity: string; unit: string; price: string; itemType: CatalogItemType },
     ) {
-        setAiRecommendationDrafts((current) => ({...current, [workId]: draft}));
+        setManualLineDrafts((current) => ({...current, [key]: draft}));
     }
 
     return (
@@ -109,31 +157,18 @@ export function QuoteLineItemsEditor({
             className="scroll-mt-24 min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/[0.02] sm:p-6">
             <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ajánlat részletei</p>
-                <h2 className="mt-1 text-lg font-semibold text-slate-900">Munkák és ajánlati sorok</h2>
-                {lineItems.some((item) => item.calculationParameters?.some((parameter) =>
-                    parameter.source === "AI_ASSUMPTION" && parameter.value !== null
-                    && !parameter.approved && !parameter.rejected)) && (
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={onApproveAllAssumptions}
-                        className="mt-3"
-                    >
-                        Becslések elfogadása
-                    </Button>
-                )}
-                <div
-                    className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700 sm:px-4">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
-                        <InfoIcon className="h-4 w-4 text-[10px] text-blue-600"/>
-                    </span>
-                    <p className="pt-0.5">
-                        Az ajánlatban módosított ár csak erre az ajánlatra érvényes. A katalógusban szereplő ár
-                        változatlan marad.
-                    </p>
-                </div>
+                <h2 className="mt-1 text-lg font-semibold text-slate-900">Ajánlati sorok árazása</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                    Az egyedi ár csak erre az ajánlatra érvényes.
+                </p>
             </div>
+
+            {!analysisFresh && (
+                <p role="status"
+                   className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    Az elemzés azóta módosult. A jóváhagyás előtt indíts újraelemzést.
+                </p>
+            )}
 
             {lineItems.length === 0 ? (
                 <div className="mt-5 rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center">
@@ -147,33 +182,7 @@ export function QuoteLineItemsEditor({
                     {lineItems.map((item, index) => {
                         const line = quoteSnapshot?.lineItems.find((candidate) =>
                             candidate.lineItemId === item.lineItemId);
-                        const work = quoteSnapshot?.workItems.find((candidate) =>
-                            candidate.workId === line?.workId);
-                        const lineExplanation = work?.source === "USER_OVERRIDE"
-                        && work.explanation === "AI-javaslatként felvetted az ajánlatba."
-                            ? "Az AI javasolta; te vetted fel az ajánlatba."
-                            : line?.explanation;
-                        const status = line?.calculationResult.status;
-                        const hasInferredParameters = item.calculationParameters?.some((parameter) =>
-                            parameter.source === "AI_INFERENCE") ?? false;
-                        const hasUnapprovedAssumptions = item.calculationParameters?.some((parameter) =>
-                            parameter.source === "AI_ASSUMPTION"
-                            && !parameter.rejected
-                            && !parameter.approved
-                            && parameter.value !== null) ?? false;
-                        const hasMissingParameters = item.calculationParameters?.some((parameter) =>
-                            parameter.value === null) ?? false;
-                        const needsApproval = hasUnapprovedAssumptions
-                            || hasMissingParameters
-                            || (Boolean(line?.assumptions.length) && !item.assumptionsApproved);
-                        const assumptionsApproved = Boolean(item.assumptionsApproved)
-                            && !hasUnapprovedAssumptions
-                            && !hasMissingParameters;
-                        const inferenceOnly = hasInferredParameters && !needsApproval;
-                        const expandedLine = expanded[item.lineItemId ?? String(index)] ?? false;
                         const editingThisLine = editingManual?.id === item.lineItemId ? editingManual : null;
-                        const originalQuantity = line?.requiredQuantity;
-                        const calculatedQuantity = line?.userOverrideQuantity ?? line?.customerChargeQuantity;
 
                         return (
                             <article
@@ -181,51 +190,61 @@ export function QuoteLineItemsEditor({
                                 key={item.lineItemId ?? index}
                                 className="rounded-xl border border-slate-200 bg-white p-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
-                                    <div className="min-w-0">
+                                    <div className="min-w-0 flex-1">
                                         <p className="break-words text-base font-semibold text-slate-900">{item.name}</p>
-                                        {work && <p className="mt-1 text-sm text-slate-600">{work.originalRequest}</p>}
-                                        <p className="mt-1 text-xs text-slate-500">
-                                            {originalQuantity
-                                                ? `Kiinduló számított mennyiség: ${formatQuantity(originalQuantity.value, originalQuantity.unit)}`
-                                                : "A mennyiség a hiányzó adatok megadása után számítható ki"}
-                                            {calculatedQuantity && line?.userOverrideQuantity
-                                                ? ` · Ajánlati mennyiség: ${formatQuantity(calculatedQuantity.value, calculatedQuantity.unit)}`
-                                                : ""}
-                                        </p>
                                     </div>
-                                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                        status === "VALID" ? "bg-emerald-50 text-emerald-800"
-                                            : status === "ESTIMATE" ? "bg-amber-50 text-amber-900"
-                                                : status === "INVALID" ? "bg-rose-50 text-rose-800"
-                                                    : "bg-amber-50 text-amber-900"
-                                    }`}>
-                                        {status === "VALID" ? "Számítás rendben"
-                                            : status === "ESTIMATE" ? "Becslés – átnézendő"
-                                                : status === "INVALID" ? "Érvénytelen számítás"
-                                                    : status === "NEEDS_INPUT" ? "Adat szükséges"
-                                                        : status === "NEEDS_REVIEW" ? "Ellenőrzés szükséges"
-                                                            : "Ellenőrizendő"}
-                                    </span>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                        {item.userOverrideLine && item.lineItemId && (
+                                            <button
+                                                type="button"
+                                                aria-label={editingThisLine
+                                                    ? "Szerkesztés bezárása" : `Tétel szerkesztése: ${item.name}`}
+                                                title={editingThisLine
+                                                    ? "Szerkesztés bezárása" : "Tétel szerkesztése"}
+                                                aria-expanded={Boolean(editingThisLine)}
+                                                disabled={busy}
+                                                onClick={() => setEditingManual(editingThisLine
+                                                    ? null
+                                                    : {
+                                                        id: item.lineItemId!,
+                                                        name: item.name,
+                                                        quantity: String(item.quantity ?? ""),
+                                                        unit: item.unit,
+                                                        price: String(item.unitPrice),
+                                                        itemType: item.itemType ?? "OTHER",
+                                                    })}
+                                                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:opacity-50"
+                                            >
+                                                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
+                                                     stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+                                                     strokeLinejoin="round" className="h-5 w-5">
+                                                    <path d="m4 20 4.5-1L20 7.5 16.5 4 5 15.5 4 20Z"/>
+                                                    <path d="m14.5 6 3.5 3.5"/>
+                                                    <path d="M4 20h4"/>
+                                                </svg>
+                                            </button>
+                                        )}
+                                        {item.lineItemId && (
+                                            <button
+                                                type="button"
+                                                aria-label={`Tétel eltávolítása: ${item.name}`}
+                                                title="Tétel eltávolítása az ajánlatból"
+                                                disabled={busy}
+                                                onClick={() => onDeleteLine(item.lineItemId!)}
+                                                className="shrink-0 rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:opacity-50"
+                                            >
+                                                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
+                                                     stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+                                                     strokeLinejoin="round" className="h-5 w-5">
+                                                    <path d="M3 6h18"/>
+                                                    <path d="M8 6V4h8v2"/>
+                                                    <path d="m19 6-1 14H6L5 6"/>
+                                                    <path d="M10 11v5M14 11v5"/>
+                                                </svg>
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
-
-                                {lineExplanation && item.userOverrideLine ? (
-                                    <div role="note"
-                                         className="mt-3 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-slate-700">
-                                        <span
-                                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
-                                            <InfoIcon className="h-4 w-4 text-[10px] text-blue-600"/>
-                                        </span>
-                                        <p className="pt-0.5">{lineExplanation}</p>
-                                    </div>
-                                ) : lineExplanation ? (
-                                    <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                                        {lineExplanation}
-                                    </p>
-                                ) : null}
-                                {line?.calculationResult.issues.slice(0, 1).map((issue, issueIndex) => (
-                                    <p key={`${issue.code}-${issueIndex}`}
-                                       className="mt-2 text-sm font-medium text-amber-800">{issue.message}</p>
-                                ))}
 
                                 <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                                     <label className="text-xs font-medium text-slate-600">
@@ -289,30 +308,28 @@ export function QuoteLineItemsEditor({
                                         <p className="mt-2 text-base text-slate-800">{item.unit}</p>
                                     </div>
                                 </div>
-
-                                {item.lineItemId && (
-                                    <button type="button" disabled={busy}
-                                            onClick={() => onDeleteLine(item.lineItemId!)}
-                                            className="mt-3 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-800">
-                                        Tétel eltávolítása az ajánlatból
-                                    </button>
+                                {line && (
+                                    <QuoteLineReview
+                                        item={item}
+                                        line={line}
+                                        lineIndex={index}
+                                        allLineItems={lineItems}
+                                        quoteSnapshot={quoteSnapshot}
+                                        coverageItem={coverageItems.find((candidate) => candidate.workId === line.workId)}
+                                        warnings={coverageWarnings}
+                                        settlementModeOverride={settlementModeOverrides[line.workId]}
+                                        busy={busy}
+                                        onSetWorkDecision={onSetWorkDecision}
+                                        onApproveEstimate={onApproveEstimate}
+                                        onAcknowledgeWarning={onAcknowledgeWarning}
+                                        onUpdateParameter={onUpdateParameter}
+                                        onUpdateSettlementMode={onUpdateSettlementMode}
+                                        onResolveClarification={onResolveClarification}
+                                    />
                                 )}
+
                                 {item.userOverrideLine && (
                                     <div className="mt-3 flex flex-wrap gap-2">
-                                        <button type="button" disabled={busy}
-                                                onClick={() => setEditingManual(editingManual?.id === item.lineItemId
-                                                    ? null
-                                                    : {
-                                                        id: item.lineItemId ?? "",
-                                                        name: item.name,
-                                                        quantity: String(item.quantity ?? ""),
-                                                        unit: item.unit,
-                                                        price: String(item.unitPrice),
-                                                        itemType: item.itemType ?? "OTHER",
-                                                    })}
-                                                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700">
-                                            {editingThisLine ? "Szerkesztés bezárása" : "Kézi tétel szerkesztése"}
-                                        </button>
                                         {editingThisLine && (
                                             <div className="basis-full grid gap-2 sm:grid-cols-2">
                                                 <input aria-label="Kézi tétel megnevezése" value={editingThisLine.name}
@@ -373,94 +390,198 @@ export function QuoteLineItemsEditor({
                                     </div>
                                 )}
 
-                                {(item.calculationParameters?.some((parameter) =>
-                                        parameter.source === "AI_ASSUMPTION"
-                                        || parameter.source === "AI_INFERENCE"
-                                        || parameter.value == null)
-                                    || Boolean(line?.assumptions.length)) && (
-                                    <details open={!assumptionsApproved}
-                                             className={`mt-4 rounded-lg border p-3 ${
-                                        inferenceOnly
-                                            ? "border-blue-200 bg-blue-50/70"
-                                            : "border-amber-200 bg-amber-50/70"
-                                    }`}>
-                                        <summary className={`cursor-pointer text-sm font-semibold ${
-                                            inferenceOnly ? "text-blue-950" : "text-amber-950"
-                                        }`}>
-                                            {inferenceOnly
-                                                ? "AI-következtetés – szerkeszthető kiinduló adat"
-                                                : assumptionsApproved
-                                                    ? "Kalkulációs adatok – jóváhagyva"
-                                                    : "Kalkulációs adatok ellenőrzése"}
-                                        </summary>
-                                        <div className="mt-2">
-                                        {line?.assumptions.length ? (
-                                            <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">
-                                                {line.assumptions.map((assumption, assumptionIndex) => (
-                                                    <li key={`${item.lineItemId}-assumption-${assumptionIndex}`}>
-                                                        {assumption}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        ) : null}
-                                        <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                                            {item.calculationParameters?.map((parameter, parameterIndex) => (
-                                                <label key={parameter.id}
-                                                       className={`text-xs font-medium ${
-                                                           inferenceOnly ? "text-blue-950" : "text-amber-950"
-                                                       }`}>
-                                                    {parameterLabel(parameter.id)} ({parameter.unit})
-                                                    <input
-                                                        aria-label={`${parameterLabel(parameter.id)} ${item.name}`}
-                                                        type="number" min="0" step="any"
-                                                        value={parameter.value ?? ""}
-                                                        disabled={busy}
-                                                        onChange={(event) => onUpdateParameter(
-                                                            index, parameterIndex, event.target.value)}
-                                                        className={`${inputClassName} mt-1`}
-                                                    />
-                                                    <span className="mt-1 block font-normal">
-                                                        {parameter.source === "AI_ASSUMPTION"
-                                                            ? "AI által feltételezett érték"
-                                                            : parameter.source === "AI_INFERENCE"
-                                                                ? "A megadott szobaterületből következtetve; külön jóváhagyás nem szükséges"
-                                                                : parameter.source === "CATALOG_DEFAULT"
-                                                                    ? "Katalógus alapbeállítás"
-                                                                    : "Ügyféltől vagy kézi módosításból"}
-                                                    </span>
-                                                </label>
-                                            ))}
-                                        </div>
-                                        {needsApproval && (
-                                            <label className="mt-3 flex items-start gap-2 text-sm text-amber-950">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={item.assumptionsApproved ?? false}
-                                                    disabled={busy}
-                                                    onChange={(event) => onApproveAssumptions(index, event.target.checked)}
-                                                    className="mt-0.5 h-4 w-4 rounded border-amber-400"
-                                                />
-                                                <span>Jóváhagyom a fenti adatokat és feltételezéseket</span>
-                                            </label>
-                                        )}
-                                        {item.calculationParameters?.map((parameter, parameterIndex) =>
-                                            parameter.source === "AI_ASSUMPTION" && !parameter.rejected ? (
-                                                <button key={`reject-${parameter.id}`} type="button"
-                                                        disabled={busy}
-                                                        onClick={() => onRejectAssumption(index, parameterIndex)}
-                                                        className="mt-2 text-xs font-semibold text-rose-800 underline">
-                                                    Feltételezés elutasítása: {parameterLabel(parameter.id)}
-                                                </button>
-                                            ) : parameter.rejected ? (
-                                                <p key={`rejected-${parameter.id}`}
-                                                   className="mt-2 text-xs text-rose-800">
-                                                    Elutasított feltételezés; adj meg tényleges értéket.
-                                                </p>
-                                            ) : null)}
-                                        </div>
-                                    </details>
-                                )}
+                            </article>
+                        );
+                    })}
+                </div>
+            )}
 
+            {standaloneWarnings.length > 0 && (
+                <div className="mt-5 space-y-2">
+                    {standaloneWarnings.map((warning) => (
+                        <div key={warning.warningId}
+                             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                            <p className="text-sm text-amber-950">{warning.text}</p>
+                            <Button type="button" variant={warning.acknowledged ? "ghost" : "secondary"}
+                                    disabled={busy}
+                                    onClick={() => onAcknowledgeWarning(warning.warningId, !warning.acknowledged)}>
+                                {warning.acknowledged ? "Visszavonás" : "Ellenőriztem"}
+                            </Button>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {workItemsNeedingManualLines.length > 0 && (
+                <div className="mt-5 space-y-3">
+                    <h3 className="text-sm font-semibold text-slate-900">A leírás alapján felismert munkák</h3>
+                    {workItemsNeedingManualLines.map((work) => {
+                        const snapshotWork = quoteSnapshot?.workItems.find((candidate) =>
+                            candidate.workId === work.workId);
+                        const workLines = quoteSnapshot?.lineItems.filter((line) =>
+                            line.workId === work.workId) ?? [];
+                        const unmappedLines = snapshotWork?.unmappedLines ?? [];
+                        const manualSuggestions = unmappedLines.length > 0
+                            ? unmappedLines.map((unmapped, index) => ({
+                                key: `work:${work.workId}:${unmapped.unmappedId ?? index}`,
+                                unmappedId: unmapped.unmappedId ?? "",
+                                name: work.name,
+                            }))
+                            : [{
+                                key: `work:${work.workId}:new`,
+                                unmappedId: null,
+                                name: work.name,
+                            }];
+                        const canPrefillWorkQuantity = manualSuggestions.length === 1 && workLines.length === 0;
+                        const settlementWarning = coverageWarnings.find((warning) =>
+                            warning.text.startsWith("Az elszámolási mód AI-javaslatát")
+                            && workLines.some((line) => line.calculationPlan?.reviewReasons.includes(warning.text)));
+                        return (
+                            <article key={work.workId}
+                                     className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <div>
+                                        <p className="text-sm font-semibold text-slate-900">{work.name}</p>
+                                        <p className="mt-1 text-sm text-slate-600">{snapshotWork?.originalRequest ?? work.explanation}</p>
+                                    </div>
+                                    <span
+                                        className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
+                                        {work.status === "EXCLUDED" ? "Kihagyva" : "Tétel szükséges"}
+                                    </span>
+                                </div>
+                                {settlementWarning && snapshotWork && (
+                                    <div className="mt-3 rounded-lg border border-amber-200 bg-white px-3 py-3">
+                                        <p className="text-sm text-amber-950">
+                                            Az elszámolási mód nem volt igazolható; válaszd ki a munkához megfelelőt.
+                                        </p>
+                                        <label className="mt-2 block text-xs font-semibold text-amber-950">
+                                            Elszámolási mód
+                                            <select
+                                                value={settlementModeOverrides[work.workId] ?? snapshotWork.settlementMode}
+                                                disabled={busy}
+                                                onChange={(event) => {
+                                                    const mode = settlementModeFromValue(event.target.value);
+                                                    if (mode) onUpdateSettlementMode(
+                                                        work.workId, mode, settlementWarning.warningId);
+                                                }}
+                                                className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800"
+                                            >
+                                                <option value="MATERIAL_AND_LABOR">Anyag és munkadíj</option>
+                                                <option value="LABOR_ONLY">Csak munkadíj</option>
+                                                <option value="CUSTOMER_SUPPLIED_MATERIAL">Az ügyfél biztosítja az
+                                                    anyagot
+                                                </option>
+                                            </select>
+                                        </label>
+                                        {!settlementWarning.acknowledged && (
+                                            <Button type="button" variant="secondary" disabled={busy} className="mt-2"
+                                                    onClick={() => onAcknowledgeWarning(settlementWarning.warningId, true)}>
+                                                Az alapértelmezés megfelelő
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {work.status !== "EXCLUDED" && (
+                                    <div className="mt-3 space-y-3">
+                                        {manualSuggestions.map((suggestion) => {
+                                            const draft = manualLineDraft(
+                                                suggestion.key,
+                                                suggestion.name,
+                                                canPrefillWorkQuantity ? work.quantity : null,
+                                                canPrefillWorkQuantity ? work.unit : null,
+                                            );
+                                            const quantity = Number(draft.quantity);
+                                            const price = Number(draft.price);
+                                            const canAdd = Boolean(draft.name.trim() && draft.unit.trim())
+                                                && Number.isFinite(quantity) && quantity > 0
+                                                && Number.isFinite(price) && price > 0;
+
+                                            return (
+                                                <div key={suggestion.key}
+                                                     className="rounded-lg border border-amber-200 bg-white p-3">
+                                                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                                                        <label className="text-xs font-medium text-slate-600">
+                                                            Megnevezés
+                                                            <input value={draft.name} disabled={busy}
+                                                                   onChange={(event) => updateManualLineDraft(
+                                                                       suggestion.key, {
+                                                                           ...draft, name: event.target.value,
+                                                                       })}
+                                                                   className={`${inputClassName} mt-1`}/>
+                                                        </label>
+                                                        <label className="text-xs font-medium text-slate-600">
+                                                            Tétel típusa
+                                                            <select value={draft.itemType} disabled={busy}
+                                                                    onChange={(event) => updateManualLineDraft(
+                                                                        suggestion.key, {
+                                                                            ...draft,
+                                                                            itemType: event.target.value as CatalogItemType,
+                                                                        })}
+                                                                    className={`${inputClassName} mt-1`}>
+                                                                <option value="MATERIAL">Anyag</option>
+                                                                <option value="LABOR">Munkadíj</option>
+                                                                <option value="OTHER">Egyéb díj</option>
+                                                                <option value="COMBINED">Anyag és munkadíj együtt
+                                                                </option>
+                                                            </select>
+                                                        </label>
+                                                        <label className="text-xs font-medium text-slate-600">
+                                                            Mennyiség
+                                                            <input type="number" min="0.01" step="any"
+                                                                   value={draft.quantity} disabled={busy}
+                                                                   onChange={(event) => updateManualLineDraft(
+                                                                       suggestion.key, {
+                                                                           ...draft, quantity: event.target.value,
+                                                                       })}
+                                                                   className={`${inputClassName} mt-1`}/>
+                                                        </label>
+                                                        <label className="text-xs font-medium text-slate-600">
+                                                            Mértékegység
+                                                            <UnitSelect value={draft.unit} disabled={busy} allowEmpty
+                                                                        onChange={(unit) => updateManualLineDraft(
+                                                                            suggestion.key, {...draft, unit})}
+                                                                        className={`${inputClassName} mt-1`}/>
+                                                        </label>
+                                                        <label className="text-xs font-medium text-slate-600">
+                                                            Nettó egységár (Ft)
+                                                            <input type="number" min="0.01" step="any"
+                                                                   value={draft.price} disabled={busy}
+                                                                   onChange={(event) => updateManualLineDraft(
+                                                                       suggestion.key, {
+                                                                           ...draft, price: event.target.value,
+                                                                       })}
+                                                                   className={`${inputClassName} mt-1`}/>
+                                                        </label>
+                                                    </div>
+                                                    <Button type="button" disabled={busy || !canAdd} className="mt-3"
+                                                            onClick={() => onAddManualLine({
+                                                                name: draft.name,
+                                                                quantity,
+                                                                unit: draft.unit,
+                                                                netUnitPrice: price,
+                                                                itemType: draft.itemType,
+                                                                workId: work.workId,
+                                                                unmappedId: suggestion.unmappedId ?? undefined,
+                                                            })}>
+                                                        Tétel hozzáadása
+                                                    </Button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                {work.status === "EXCLUDED" ? (
+                                    <Button type="button" variant="ghost" disabled={busy} className="mt-2"
+                                            onClick={() => onSetWorkDecision(work.workId, "NEEDS_REVIEW")}>
+                                        Döntés visszavonása
+                                    </Button>
+                                ) : (
+                                    <Button type="button" variant="secondary" disabled={busy}
+                                            className="mt-2 border-rose-300 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100"
+                                            onClick={() => onSetWorkDecision(work.workId, "EXCLUDED")}>
+                                        Kihagyom ezt a munkát az ajánlatból
+                                    </Button>
+                                )}
                             </article>
                         );
                     })}
@@ -477,7 +598,8 @@ export function QuoteLineItemsEditor({
                         </p>
                     </div>
                     {aiRecommendations.map((work) => {
-                        const draft = aiRecommendationDraft(work.workId, work.originalRequest);
+                        const draftKey = `recommendation:${work.workId}`;
+                        const draft = manualLineDraft(draftKey, work.originalRequest);
                         const quantity = Number(draft.quantity);
                         const price = Number(draft.price);
                         const canAdd = Boolean(draft.name.trim() && draft.unit)
@@ -501,7 +623,7 @@ export function QuoteLineItemsEditor({
                                         <input
                                             value={draft.name}
                                             disabled={busy}
-                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                            onChange={(event) => updateManualLineDraft(draftKey, {
                                                 ...draft, name: event.target.value,
                                             })}
                                             className={`${inputClassName} mt-1`}
@@ -513,7 +635,7 @@ export function QuoteLineItemsEditor({
                                             type="number" min="0.01" step="any"
                                             value={draft.quantity}
                                             disabled={busy}
-                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                            onChange={(event) => updateManualLineDraft(draftKey, {
                                                 ...draft, quantity: event.target.value,
                                             })}
                                             className={`${inputClassName} mt-1`}
@@ -524,7 +646,7 @@ export function QuoteLineItemsEditor({
                                         <select
                                             value={draft.unit}
                                             disabled={busy}
-                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                            onChange={(event) => updateManualLineDraft(draftKey, {
                                                 ...draft, unit: event.target.value,
                                             })}
                                             className={`${inputClassName} mt-1`}
@@ -549,7 +671,7 @@ export function QuoteLineItemsEditor({
                                             type="number" min="0.01" step="any"
                                             value={draft.price}
                                             disabled={busy}
-                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                            onChange={(event) => updateManualLineDraft(draftKey, {
                                                 ...draft, price: event.target.value,
                                             })}
                                             className={`${inputClassName} mt-1`}
@@ -560,7 +682,7 @@ export function QuoteLineItemsEditor({
                                         <select
                                             value={draft.itemType}
                                             disabled={busy}
-                                            onChange={(event) => updateAiRecommendationDraft(work.workId, {
+                                            onChange={(event) => updateManualLineDraft(draftKey, {
                                                 ...draft, itemType: event.target.value as CatalogItemType,
                                             })}
                                             className={`${inputClassName} mt-1`}

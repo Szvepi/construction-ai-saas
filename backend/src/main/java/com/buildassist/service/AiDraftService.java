@@ -1109,6 +1109,9 @@ public class AiDraftService {
             Long draftId, DraftDtos.AddManualLineRequest request, Long userId) {
         validateManualLine(request.name(), request.quantity(), request.unit(),
                 request.netUnitPrice(), request.itemType());
+        if (request.unmappedId() != null && (request.workId() == null || request.workId().isBlank())) {
+            throw new IllegalArgumentException("A be nem sorolt tételhez kapcsolódó munka megadása kötelező.");
+        }
         EmailDraft draft = findAuthorizedDraft(draftId, userId, true);
         requireExpectedVersion(draft, request.expectedVersion());
         DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
@@ -1135,6 +1138,12 @@ public class AiDraftService {
                 throw new IllegalArgumentException("A kapcsolódó munkafázis nem található.");
             }
             work = works.get(workIndex);
+            if (request.unmappedId() != null && (request.unmappedId().isBlank()
+                    ? work.unmappedLines().isEmpty()
+                    : work.unmappedLines().stream()
+                            .noneMatch(item -> Objects.equals(request.unmappedId(), item.unmappedId())))) {
+                throw new IllegalArgumentException("A fel nem sorolt munkajavaslat már nem található.");
+            }
             if (isAiRecommendation(work)) {
                 aiRecommendationWorkId = work.workId();
                 work = new QuoteWorkSnapshot(
@@ -1143,6 +1152,34 @@ public class AiDraftService {
                         request.unit(), work.settlementMode(), WorkRecognitionStatus.MAPPED,
                         null, null, "AI-javaslatként felvetted az ajánlatba.",
                         true, List.of(), List.of(), List.of());
+                works.set(workIndex, work);
+            } else if (request.unmappedId() != null) {
+                List<DraftQuoteSnapshot.UnmappedLineSnapshot> remainingUnmappedLines =
+                        new ArrayList<>(work.unmappedLines());
+                if (request.unmappedId().isBlank()) {
+                    remainingUnmappedLines.removeFirst();
+                } else {
+                    remainingUnmappedLines.removeIf(item ->
+                            Objects.equals(request.unmappedId(), item.unmappedId()));
+                }
+                work = new QuoteWorkSnapshot(
+                        work.workId(), work.originalRequest(), work.source(), work.customerRequestedQuantity(),
+                        work.customerRequestedUnit(), work.settlementMode(),
+                        remainingUnmappedLines.isEmpty()
+                                ? WorkRecognitionStatus.MAPPED : WorkRecognitionStatus.PARTIALLY_MAPPED,
+                        work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
+                        work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
+                        remainingUnmappedLines, work.clarificationQuestions());
+                works.set(workIndex, work);
+            } else if (work.unmappedLines().isEmpty()
+                    && (work.recognitionStatus() == WorkRecognitionStatus.UNMAPPED
+                    || work.recognitionStatus() == WorkRecognitionStatus.PARTIALLY_MAPPED)) {
+                work = new QuoteWorkSnapshot(
+                        work.workId(), work.originalRequest(), work.source(), work.customerRequestedQuantity(),
+                        work.customerRequestedUnit(), work.settlementMode(), WorkRecognitionStatus.MAPPED,
+                        work.suggestedCatalogItemId(), work.sourceEvidence(), work.explanation(),
+                        work.explicitlyRequested(), work.assumptions(), work.missingParameters(),
+                        work.unmappedLines(), work.clarificationQuestions());
                 works.set(workIndex, work);
             }
         }
@@ -1159,6 +1196,24 @@ public class AiDraftService {
         }
         lines.add(line);
         persistSnapshotEdit(draft, snapshot, works, lines);
+        if (request.workId() != null && !request.workId().isBlank() && aiRecommendationWorkId == null) {
+            DraftQuoteSnapshot updatedSnapshot = requiredSnapshot(draft);
+            QuoteWorkSnapshot updatedWork = updatedSnapshot.workItems().stream()
+                    .filter(item -> item.workId().equals(request.workId()))
+                    .findFirst().orElseThrow();
+            boolean fullyMapped = updatedWork.recognitionStatus() == WorkRecognitionStatus.MAPPED
+                    && updatedWork.unmappedLines().isEmpty();
+            boolean allLinesValid = updatedSnapshot.lineItems().stream()
+                    .filter(item -> item.workId().equals(request.workId()))
+                    .allMatch(item -> item.calculationResult().status() == CalculationStatus.VALID);
+            if (fullyMapped && allLinesValid) {
+                List<CoverageDecision> decisions = quoteCoverageService.setDecision(
+                        quoteCoverageService.readDecisions(draft.getCoverageDecisionsJson()),
+                        request.workId(), CoverageStatus.INCLUDED, line.lineItemId(), updatedSnapshot);
+                draft.setCoverageDecisionsJson(quoteCoverageService.writeJson(decisions));
+                emailDraftRepository.save(draft);
+            }
+        }
         emailDraftRepository.flush();
         return toResponse(draft, userId);
     }
@@ -1371,7 +1426,7 @@ public class AiDraftService {
         requireExpectedVersion(draft, request.expectedVersion());
         applyDraftChanges(draft, new DraftDtos.SaveDraftRequest(
                 request.clientName(), request.lineItems(), request.additionalNotes(),
-                request.includeAdditionalNotes(), request.expectedVersion()), userId);
+                request.includeAdditionalNotes(), request.expectedVersion(), request.settlementModes()), userId);
         DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
         ensurePreviewable(snapshot, draft, userId);
         String body = renderDraftHtml(draft.getId(), snapshot, draft, userId);
@@ -1392,7 +1447,7 @@ public class AiDraftService {
             requireExpectedVersion(draft, request.expectedVersion());
             applyDraftChanges(draft, new DraftDtos.SaveDraftRequest(
                     request.clientName(), request.lineItems(), request.additionalNotes(),
-                    request.includeAdditionalNotes(), request.expectedVersion()), userId);
+                    request.includeAdditionalNotes(), request.expectedVersion(), request.settlementModes()), userId);
         } else {
             throw new IllegalArgumentException("Az ajánlat aktuális verziója kötelező a véglegesítéshez.");
         }
@@ -1506,6 +1561,7 @@ public class AiDraftService {
         DraftQuoteSnapshot snapshot = requiredSnapshot(draft);
         DraftQuoteSnapshot updatedSnapshot = applySubmittedLineItems(
                 snapshot, request.lineItems(), draft, userId);
+        updatedSnapshot = applySubmittedSettlementModes(updatedSnapshot, request.settlementModes());
         boolean snapshotChanged = updatedSnapshot != snapshot;
         if (snapshotChanged) {
             DraftQuotePricingService.RepricingResult repriced = pricingService.reprice(updatedSnapshot);
@@ -1538,6 +1594,48 @@ public class AiDraftService {
                 draft.setAcknowledgedWarningsJson("[]");
             }
         }
+    }
+
+    private DraftQuoteSnapshot applySubmittedSettlementModes(
+            DraftQuoteSnapshot snapshot, Map<String, SettlementMode> submittedModes) {
+        if (submittedModes == null || submittedModes.isEmpty()) {
+            return snapshot;
+        }
+        Set<String> knownWorkIds = snapshot.workItems().stream()
+                .map(QuoteWorkSnapshot::workId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (submittedModes.entrySet().stream().anyMatch(entry ->
+                entry.getKey() == null || entry.getValue() == null || !knownWorkIds.contains(entry.getKey()))) {
+            throw new IllegalArgumentException("Érvénytelen munkához tartozik az elszámolási mód.");
+        }
+
+        Map<String, SettlementMode> changedModes = new HashMap<>();
+        List<QuoteWorkSnapshot> works = snapshot.workItems().stream()
+                .map(work -> {
+                    SettlementMode submittedMode = submittedModes.get(work.workId());
+                    if (submittedMode == null || submittedMode == work.settlementMode()) {
+                        return work;
+                    }
+                    changedModes.put(work.workId(), submittedMode);
+                    return new QuoteWorkSnapshot(
+                            work.workId(), work.originalRequest(), work.source(),
+                            work.customerRequestedQuantity(), work.customerRequestedUnit(),
+                            submittedMode, work.recognitionStatus(), work.suggestedCatalogItemId(),
+                            work.sourceEvidence(), work.explanation(), work.explicitlyRequested(),
+                            work.assumptions(), work.missingParameters(), work.unmappedLines(),
+                            work.clarificationQuestions());
+                })
+                .toList();
+        if (changedModes.isEmpty()) {
+            return snapshot;
+        }
+        List<QuoteLineSnapshot> lines = snapshot.lineItems().stream()
+                .map(line -> {
+                    SettlementMode mode = changedModes.get(line.workId());
+                    return mode == null ? line : lineEditor.applySettlementMode(line, mode);
+                })
+                .toList();
+        return new DraftQuoteSnapshot(snapshot.schemaVersion(), null, works, lines);
     }
 
     private DraftQuoteSnapshot applySubmittedLineItems(

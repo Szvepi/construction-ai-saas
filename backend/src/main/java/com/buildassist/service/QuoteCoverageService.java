@@ -33,6 +33,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class QuoteCoverageService {
 
+    private static final String UNVERIFIED_SETTLEMENT_WARNING =
+            "Az elszámolási mód AI-javaslatát nem támasztja alá ellenőrizhető szövegrész.";
     private static final Set<String> GENERIC_PARAMETER_TERMS = Set.of(
             "terulet", "felulet", "mennyiseg", "meret", "ertek", "adat", "parameternel");
     private static final Pattern WORD_BOUNDARY = Pattern.compile("[^\\p{L}\\p{N}]+");
@@ -197,7 +199,8 @@ public class QuoteCoverageService {
         List<CoverageWarning> results = new ArrayList<>();
         for (String warning : warnings) {
             if (warning == null || warning.isBlank() || isInternalClarificationDiagnostic(warning)
-                    || isHandledByClarification(warning, handledParameterTerms)) {
+                    || isHandledByClarification(warning, handledParameterTerms)
+                    || isUnlinkedSettlementWarning(warning, snapshot)) {
                 continue;
             }
             String id = warningId(warning);
@@ -206,6 +209,15 @@ public class QuoteCoverageService {
             }
         }
         return List.copyOf(results);
+    }
+
+    private boolean isUnlinkedSettlementWarning(String warning, DraftQuoteSnapshot snapshot) {
+        if (!UNVERIFIED_SETTLEMENT_WARNING.equals(warning.trim())) {
+            return false;
+        }
+        return snapshot == null || snapshot.lineItems().stream()
+                .noneMatch(line -> line.calculationPlan() != null
+                        && line.calculationPlan().reviewReasons().contains(UNVERIFIED_SETTLEMENT_WARNING));
     }
 
     private List<Set<String>> handledParameterTerms(DraftQuoteSnapshot snapshot) {

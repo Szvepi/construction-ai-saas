@@ -44,14 +44,14 @@ export function QuoteProgressBar({progress}: Props) {
         },
         {
             id: "work",
-            label: "Kért munkák",
-            targetId: "quote-coverage",
+            label: "Munkák jóváhagyása",
+            targetId: "quote-lines",
             done: workReviewComplete,
             optional: true,
         },
         {
             id: "quote",
-            label: "Ajánlat ellenőrzése",
+            label: "Ajánlati sorok",
             targetId: "quote-lines",
             done: progress.quoteReady,
         },

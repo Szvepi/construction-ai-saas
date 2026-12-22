@@ -17,6 +17,7 @@ class QuoteEmailMessageFactoryTest {
     @Test
     void createsBrandedHtmlAndPlainEmailWithPdfAttachmentAndOfferorSignature() throws Exception {
         CompanyProfile profile = new CompanyProfile();
+        profile.setCompanyName("Mira Építő Kft.");
         profile.setOfferorName("Kovács János");
         profile.setOfferorPhone("+36 30 123 4567");
         byte[] pdf = "%PDF-test".getBytes(StandardCharsets.US_ASCII);
@@ -38,8 +39,11 @@ class QuoteEmailMessageFactoryTest {
         String text = (String) alternative.getBodyPart(0).getContent();
         String html = (String) alternative.getBodyPart(1).getContent();
         assertTrue(text.contains("Tisztelt Teszt Megrendelő!"));
+        assertTrue(text.contains("Csatoltan küldjük Önnek a Mira Építő Kft. által készített árajánlatot."));
+        assertTrue(text.contains("Kovács János\nMira Építő Kft.\nTelefon: +36 30 123 4567"));
         assertTrue(html.contains("MIRA"));
         assertTrue(html.contains("Elk"));
+        assertTrue(html.contains("Mira") && html.contains("Kft."));
         assertTrue(html.contains("Kov"));
         assertTrue(html.contains("+36 30 123 4567"));
 

@@ -36,8 +36,13 @@ public class QuoteEmailMessageFactory {
         message.setSubject(subject, "UTF-8");
 
         String salutation = clientName == null || clientName.isBlank() ? "Érdeklődő" : clientName;
+        String companyName = profile == null || profile.getCompanyName() == null
+                || profile.getCompanyName().isBlank() ? null : profile.getCompanyName().trim();
+        String offerIntroduction = companyName == null
+                ? "Csatoltan küldjük az Ön részére készített árajánlatot."
+                : "Csatoltan küldjük Önnek a " + companyName + " által készített árajánlatot.";
         String introduction = "Tisztelt " + salutation + "!\n\n"
-                + "Csatoltan küldjük az Ön részére készített árajánlatot.\n\n"
+                + offerIntroduction + "\n\n"
                 + "Amennyiben kérdése merülne fel, készséggel állunk rendelkezésére.";
         String signature = buildSignature(profile);
         String plainText = introduction + "\n\n" + signature;
@@ -79,6 +84,9 @@ public class QuoteEmailMessageFactory {
         StringBuilder signature = new StringBuilder("Üdvözlettel,");
         if (profile != null && profile.getOfferorName() != null && !profile.getOfferorName().isBlank()) {
             signature.append('\n').append(profile.getOfferorName());
+        }
+        if (profile != null && profile.getCompanyName() != null && !profile.getCompanyName().isBlank()) {
+            signature.append('\n').append(profile.getCompanyName());
         }
         if (profile != null && profile.getOfferorPhone() != null && !profile.getOfferorPhone().isBlank()) {
             signature.append("\nTelefon: ").append(profile.getOfferorPhone());

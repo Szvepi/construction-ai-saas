@@ -27,6 +27,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -144,6 +145,34 @@ class DraftQuoteLineEditorTest {
 
         assertEquals(CoverageStatus.INCLUDED,
                 coverage.evaluate(snapshot, decisions).getFirst().status());
+    }
+
+    @Test
+    void changingSettlementModeUpdatesChargeabilityAndMaterialProcurement() {
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+        DraftQuoteSnapshot.QuoteLineSnapshot line = editor.apply(missingThicknessLine(), List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.15"), "m",
+                        "AI_ASSUMPTION", true)), true);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot laborOnly =
+                editor.applySettlementMode(line, SettlementMode.LABOR_ONLY);
+        assertEquals(SettlementMode.LABOR_ONLY, laborOnly.settlementMode());
+        assertFalse(laborOnly.chargeable());
+        assertEquals(0, BigDecimal.ZERO.compareTo(
+                laborOnly.requirements().getFirst().customerChargeQuantity().value()));
+        assertEquals(0, new BigDecimal("6.75").compareTo(
+                laborOnly.procurementQuantity().value()));
+
+        DraftQuoteSnapshot.QuoteLineSnapshot customerSupplied =
+                editor.applySettlementMode(laborOnly, SettlementMode.CUSTOMER_SUPPLIED_MATERIAL);
+        assertEquals(0, BigDecimal.ZERO.compareTo(customerSupplied.procurementQuantity().value()));
+
+        DraftQuoteSnapshot.QuoteLineSnapshot materialAndLabor =
+                editor.applySettlementMode(customerSupplied, SettlementMode.MATERIAL_AND_LABOR);
+        assertTrue(materialAndLabor.chargeable());
+        assertEquals(0, new BigDecimal("6.75").compareTo(
+                materialAndLabor.requirements().getFirst().customerChargeQuantity().value()));
     }
 
     @Test

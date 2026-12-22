@@ -16,6 +16,7 @@ import com.buildassist.calculation.DraftQuoteSnapshot.QuoteLineSnapshot;
 import com.buildassist.calculation.InputSource;
 import com.buildassist.calculation.Quantity;
 import com.buildassist.calculation.QuantityUnit;
+import com.buildassist.calculation.SettlementMode;
 import com.buildassist.dto.AiDtos.CalculationParameter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -186,9 +187,10 @@ public final class DraftQuoteLineEditor {
 
         List<DraftQuoteSnapshot.RequirementSnapshot> requirements = new ArrayList<>();
         for (DraftQuoteSnapshot.RequirementSnapshot requirement : line.requirements()) {
-            Quantity charge = requirement.component() == ChargeComponent.MATERIAL
-                    ? (line.settlementMode()
-                    == com.buildassist.calculation.SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
+            Quantity charge = !line.chargeable()
+                    ? new Quantity(BigDecimal.ZERO, required.unit())
+                    : requirement.component() == ChargeComponent.MATERIAL
+                    ? (line.settlementMode() == SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
                     : required;
             Quantity requirementProcurement = requirement.component() == ChargeComponent.MATERIAL
                     ? procurement : null;
@@ -197,14 +199,87 @@ public final class DraftQuoteLineEditor {
                     requirement.component() == ChargeComponent.MATERIAL ? adjusted : null,
                     requirementProcurement, charge, requirement.netUnitCost(), requirement.directCost()));
         }
-        Quantity customerCharge = line.catalogItem().itemType()
-                == com.buildassist.calculation.CatalogItemType.MATERIAL
-                ? (line.settlementMode()
-                == com.buildassist.calculation.SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
+        Quantity customerCharge = !line.chargeable()
+                ? new Quantity(BigDecimal.ZERO, required.unit())
+                : line.catalogItem().itemType() == CatalogItemType.MATERIAL
+                ? (line.settlementMode() == SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
                 : required;
 
         return copy(line, plan, result, required, procurement, customerCharge, packageCount,
                 requirements, adjusted, approvedFingerprint, assumptionsApproved, null, assumptions);
+    }
+
+    public QuoteLineSnapshot applySettlementMode(QuoteLineSnapshot line, SettlementMode settlementMode) {
+        Objects.requireNonNull(line, "line");
+        Objects.requireNonNull(settlementMode, "settlementMode");
+        if (line.settlementMode() == settlementMode) {
+            return line;
+        }
+
+        boolean chargeable = settlementMode == SettlementMode.MATERIAL_AND_LABOR || !hasMaterial(line);
+        QuoteLineSnapshot updated = new QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(), settlementMode,
+                line.requirements(), line.calculationPlan(), line.calculationResult(),
+                line.requiredQuantity(), line.procurementQuantity(), line.customerChargeQuantity(),
+                line.userOverrideQuantity(), line.assumptionsApproved(), line.approvedFingerprint(),
+                line.explanation(), null, chargeable, line.procurementPackageCount(), line.assumptions(),
+                line.procurementOutputReference(), line.procurementPackageCountReference(),
+                line.manualNetUnitPrice(), line.manualPriceReason(), line.userOverrideLine());
+
+        if (updated.calculationPlan() == null || updated.catalogItem() == null) {
+            return applySettlementModeWithoutPlan(updated);
+        }
+        List<CalculationParameter> parameters = updated.calculationPlan().inputs().stream()
+                .map(input -> new CalculationParameter(
+                        input.id(), input.value(), input.unit(), input.source().name(), input.approved(),
+                        input.source() == InputSource.AI_ASSUMPTION
+                                && REJECTED_ASSUMPTION_EVIDENCE.equals(input.evidence())))
+                .toList();
+        return apply(updated, parameters, updated.assumptionsApproved());
+    }
+
+    private QuoteLineSnapshot applySettlementModeWithoutPlan(QuoteLineSnapshot line) {
+        Quantity required = line.requiredQuantity();
+        if (required == null) {
+            return line;
+        }
+        Quantity zero = new Quantity(BigDecimal.ZERO, required.unit());
+        CatalogCalculationConfig config = line.catalogItem() == null
+                ? null : line.catalogItem().calculationConfig();
+        BigDecimal allowancePercent = config == null ? null : config.materialAllowancePercent();
+        Quantity adjusted = hasMaterial(line) && line.settlementMode() == SettlementMode.MATERIAL_AND_LABOR
+                && allowancePercent != null && allowancePercent.signum() > 0
+                ? new Quantity(required.value().multiply(BigDecimal.ONE.add(allowancePercent.movePointLeft(2))),
+                        required.unit())
+                : required;
+        Quantity procurement = hasMaterial(line)
+                ? line.settlementMode() == SettlementMode.CUSTOMER_SUPPLIED_MATERIAL ? zero : adjusted
+                : null;
+        List<DraftQuoteSnapshot.RequirementSnapshot> requirements = line.requirements().stream()
+                .map(requirement -> {
+                    Quantity charge = !line.chargeable() ? zero
+                            : requirement.component() == ChargeComponent.MATERIAL
+                            ? (line.settlementMode() == SettlementMode.MATERIAL_AND_LABOR ? adjusted : required)
+                            : required;
+                    Quantity requirementProcurement = requirement.component() == ChargeComponent.MATERIAL
+                            ? procurement : null;
+                    return new DraftQuoteSnapshot.RequirementSnapshot(
+                            requirement.requirementId(), requirement.component(), required,
+                            requirement.component() == ChargeComponent.MATERIAL ? adjusted : null,
+                            requirementProcurement, charge, requirement.netUnitCost(), requirement.directCost());
+                })
+                .toList();
+        Quantity customerCharge = !line.chargeable() ? zero
+                : line.catalogItem() != null && line.catalogItem().itemType() == CatalogItemType.MATERIAL
+                && line.settlementMode() == SettlementMode.MATERIAL_AND_LABOR ? adjusted : required;
+        return new QuoteLineSnapshot(
+                line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(),
+                line.settlementMode(), requirements, line.calculationPlan(), line.calculationResult(),
+                required, procurement, customerCharge, line.userOverrideQuantity(),
+                line.assumptionsApproved(), line.approvedFingerprint(), line.explanation(), null,
+                line.chargeable(), line.procurementPackageCount(), line.assumptions(),
+                line.procurementOutputReference(), line.procurementPackageCountReference(),
+                line.manualNetUnitPrice(), line.manualPriceReason(), line.userOverrideLine());
     }
 
     public QuoteLineSnapshot applyManualQuantityOverride(

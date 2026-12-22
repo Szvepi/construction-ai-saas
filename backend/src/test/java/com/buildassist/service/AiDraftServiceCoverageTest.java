@@ -9,6 +9,7 @@ import com.buildassist.calculation.CatalogParameterConstraint;
 import com.buildassist.calculation.CatalogParameterDefault;
 import com.buildassist.calculation.DraftQuoteSnapshot;
 import com.buildassist.calculation.InputSource;
+import com.buildassist.calculation.SettlementMode;
 import com.buildassist.dto.AiDtos;
 import com.buildassist.dto.AiQuoteDtos;
 import com.buildassist.dto.DraftDtos;
@@ -183,6 +184,43 @@ class AiDraftServiceCoverageTest {
         assertEquals(0, new BigDecimal("20").compareTo(
                 persisted.lineItems().getFirst().requiredQuantity().value()));
         assertEquals(response.quoteSnapshot(), persisted);
+    }
+
+    @Test
+    void settlementModeSelectionIsPersistedAndRepricesTheRelatedQuoteLine() throws Exception {
+        catalogItem.setItemType(CatalogItemType.MATERIAL);
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
+                .thenReturn(validExtraction());
+
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        String workId = analysis.quoteSnapshot().workItems().getFirst().workId();
+        DraftDtos.GenerateDraftResponse laborOnly = aiDraftService.saveDraft(DRAFT_ID,
+                new DraftDtos.SaveDraftRequest(
+                        analysis.clientName(), analysis.lineItems(), analysis.additionalNotes(),
+                        analysis.includeAdditionalNotes(), analysis.draftVersion(),
+                        Map.of(workId, SettlementMode.LABOR_ONLY)),
+                USER_ID);
+
+        DraftQuoteSnapshot.QuoteWorkSnapshot updatedWork =
+                laborOnly.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.QuoteLineSnapshot excludedMaterial =
+                laborOnly.quoteSnapshot().lineItems().getFirst();
+        assertEquals(SettlementMode.LABOR_ONLY, updatedWork.settlementMode());
+        assertEquals(SettlementMode.LABOR_ONLY, excludedMaterial.settlementMode());
+        assertFalse(excludedMaterial.chargeable());
+        assertEquals(BigDecimal.ZERO, excludedMaterial.netLineTotal());
+        assertTrue(laborOnly.lineItems().isEmpty());
+
+        DraftDtos.GenerateDraftResponse restored = aiDraftService.saveDraft(DRAFT_ID,
+                new DraftDtos.SaveDraftRequest(
+                        laborOnly.clientName(), laborOnly.lineItems(), laborOnly.additionalNotes(),
+                        laborOnly.includeAdditionalNotes(), laborOnly.draftVersion(),
+                        Map.of(workId, SettlementMode.MATERIAL_AND_LABOR)),
+                USER_ID);
+        assertEquals(SettlementMode.MATERIAL_AND_LABOR,
+                restored.quoteSnapshot().workItems().getFirst().settlementMode());
+        assertTrue(restored.quoteSnapshot().lineItems().getFirst().chargeable());
+        assertEquals(1, restored.lineItems().size());
     }
 
     @Test
@@ -566,6 +604,69 @@ class AiDraftServiceCoverageTest {
                 repeated.quoteSnapshot().workItems().get(1).customerRequestedQuantity());
         assertEquals(com.buildassist.calculation.WorkRecognitionStatus.UNMAPPED,
                 repeated.quoteSnapshot().workItems().get(1).recognitionStatus());
+    }
+
+    @Test
+    void manualLineResolvesOnlyItsLinkedUnmappedSuggestionForContractorReview() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
+                .thenReturn(twoUnmappedSameNameWorks());
+        email.setBodyText("20 m2 festése. 35 m2 festése.");
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot first = analysis.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.QuoteWorkSnapshot second = analysis.quoteSnapshot().workItems().get(1);
+
+        DraftDtos.GenerateDraftResponse added = aiDraftService.addManualLine(
+                DRAFT_ID, new DraftDtos.AddManualLineRequest(
+                        first.unmappedLines().getFirst().explanation(), new BigDecimal("20"), "m2",
+                        new BigDecimal("1000"), CatalogItemType.LABOR, first.workId(),
+                        first.unmappedLines().getFirst().unmappedId(), analysis.draftVersion()), USER_ID);
+
+        DraftQuoteSnapshot.QuoteWorkSnapshot updatedFirst = added.quoteSnapshot().workItems().getFirst();
+        DraftQuoteSnapshot.QuoteLineSnapshot manualLine = added.quoteSnapshot().lineItems().getFirst();
+        assertTrue(updatedFirst.unmappedLines().isEmpty());
+        assertEquals(com.buildassist.calculation.WorkRecognitionStatus.MAPPED,
+                updatedFirst.recognitionStatus());
+        assertEquals(first.workId(), manualLine.workId());
+        assertTrue(manualLine.userOverrideLine());
+        assertEquals(com.buildassist.calculation.WorkRecognitionStatus.UNMAPPED,
+                added.quoteSnapshot().workItems().get(1).recognitionStatus());
+        assertEquals(AiDtos.CoverageStatus.INCLUDED, added.coverageItems().getFirst().status());
+        assertTrue(added.coverageItems().getFirst().userConfirmed());
+        assertEquals(second.unmappedLines(), added.quoteSnapshot().workItems().get(1).unmappedLines());
+    }
+
+    @Test
+    void manuallyAddingEachUnmappedSuggestionAutoApprovesWhenTheWorkIsFullyMapped() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
+                .thenReturn(twoUnmappedLinesForOneWork());
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = analysis.quoteSnapshot().workItems().getFirst();
+        assertEquals(2, work.unmappedLines().size());
+
+        DraftDtos.GenerateDraftResponse firstAdded = aiDraftService.addManualLine(
+                DRAFT_ID, new DraftDtos.AddManualLineRequest(
+                        "Fal festése", new BigDecimal("20"), "m2", new BigDecimal("1000"),
+                        CatalogItemType.LABOR, work.workId(), work.unmappedLines().getFirst().unmappedId(),
+                        analysis.draftVersion()), USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot partiallyMapped = firstAdded.quoteSnapshot().workItems().getFirst();
+        assertEquals(1, partiallyMapped.unmappedLines().size());
+        assertEquals(com.buildassist.calculation.WorkRecognitionStatus.PARTIALLY_MAPPED,
+                partiallyMapped.recognitionStatus());
+        assertFalse(firstAdded.coverageItems().getFirst().userConfirmed());
+
+        DraftDtos.GenerateDraftResponse secondAdded = aiDraftService.addManualLine(
+                DRAFT_ID, new DraftDtos.AddManualLineRequest(
+                        "Mennyezet festése", new BigDecimal("20"), "m2", new BigDecimal("1000"),
+                        CatalogItemType.LABOR, work.workId(), partiallyMapped.unmappedLines().getFirst().unmappedId(),
+                        firstAdded.draftVersion()), USER_ID);
+        DraftQuoteSnapshot.QuoteWorkSnapshot fullyMapped = secondAdded.quoteSnapshot().workItems().getFirst();
+        assertTrue(fullyMapped.unmappedLines().isEmpty());
+        assertEquals(com.buildassist.calculation.WorkRecognitionStatus.MAPPED, fullyMapped.recognitionStatus());
+        assertEquals(2, secondAdded.quoteSnapshot().lineItems().size());
+        assertTrue(secondAdded.quoteSnapshot().lineItems().stream()
+                .allMatch(DraftQuoteSnapshot.QuoteLineSnapshot::userOverrideLine));
+        assertEquals(AiDtos.CoverageStatus.INCLUDED, secondAdded.coverageItems().getFirst().status());
+        assertTrue(secondAdded.coverageItems().getFirst().userConfirmed());
     }
 
     @Test
@@ -1455,6 +1556,25 @@ class AiDraftServiceCoverageTest {
                 List.of(
                         unmappedWork("same-name-a", new BigDecimal("20")),
                         unmappedWork("same-name-b", new BigDecimal("35"))),
+                List.of(), List.of());
+    }
+
+    private AiQuoteDtos.StructuredExtraction twoUnmappedLinesForOneWork() {
+        AiQuoteDtos.WorkProposal base = unmappedWork("multi-line", new BigDecimal("20"));
+        return new AiQuoteDtos.StructuredExtraction(
+                "Teszt Ügyfél",
+                List.of(new AiQuoteDtos.WorkProposal(
+                        base.workRef(), base.description(), base.explicitlyRequested(), base.source(),
+                        base.sourceEvidence(), base.requestedQuantity(), base.requestedUnit(),
+                        base.settlementMode(), base.settlementEvidence(), base.explanation(),
+                        List.of(
+                                new AiQuoteDtos.LineProposal(
+                                        "multi-line-wall", null, null, null, null,
+                                        "Fal festése", List.of()),
+                                new AiQuoteDtos.LineProposal(
+                                        "multi-line-ceiling", null, null, null, null,
+                                        "Mennyezet festése", List.of())),
+                        base.missingParameters(), base.assumptions())),
                 List.of(), List.of());
     }
 

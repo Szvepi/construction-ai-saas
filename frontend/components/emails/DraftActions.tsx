@@ -87,7 +87,7 @@ export function DraftActions({
                     )}
                     {hasUnapprovedEstimate && (
                         <p role="status" className="text-xs font-medium text-amber-800">
-                            A becslést jóváhagyhatod vagy eltávolíthatod; ha az AI-javaslatot nem szeretnéd használni,
+                            A becslést jóváhagyhatod vagy eltávolíthatod, ha az AI-javaslatot nem szeretnéd használni,
                             indíts kézi ajánlatot.
                         </p>
                     )}

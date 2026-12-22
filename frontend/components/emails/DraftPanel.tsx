@@ -6,7 +6,6 @@ import {ApiError, apiFetch, apiFetchBlob} from "@/lib/api";
 import type {
     AnalysisResponse,
     CalculationStatus,
-    CatalogItem,
     ClarificationAction,
     CoverageResponse,
     CoverageStatus,
@@ -17,6 +16,7 @@ import type {
     EmailDetail,
     GenerateDraftResponse,
     QuoteSetupStatus,
+    SettlementMode,
 } from "@/lib/types";
 import {type DraftAction, DraftActions} from "@/components/emails/DraftActions";
 import {DraftAnalysisPanel} from "@/components/emails/DraftAnalysisPanel";
@@ -42,22 +42,12 @@ type DraftFields = {
     lineItems: DraftLineItem[];
 };
 
-const SUPPORTED_CATALOG_UNITS = new Set([
-    "mm", "cm", "m", "fm", "folyóméter", "folyometer", "m2", "m²", "m3", "m³",
-    "l", "liter", "litre", "m2/l", "m²/l", "db", "darab", "alkalom", "%",
-    "percent", "százalék", "szazalek", "scalar", "1", "kg", "h", "óra", "ora",
-]);
-
 function snapshot(fields: DraftFields): string {
     return JSON.stringify(fields);
 }
 
 function normalizeLineItems(items: DraftLineItem[] | null | undefined): DraftLineItem[] {
     return (items ?? []).map((item) => ({...item}));
-}
-
-function hasSupportedCatalogUnit(unit: string): boolean {
-    return SUPPORTED_CATALOG_UNITS.has(unit.trim().toLocaleLowerCase("hu-HU"));
 }
 
 export function DraftPanel({
@@ -84,11 +74,12 @@ export function DraftPanel({
     const [taxConfigurationValid, setTaxConfigurationValid] = useState(true);
     const [draftVersion, setDraftVersion] = useState<number | null>(null);
     const [quoteSnapshot, setQuoteSnapshot] = useState<DraftQuoteSnapshot | null>(null);
-    const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
     const [netQuotePrice, setNetQuotePrice] = useState<number | null>(null);
     const [calculationStatus, setCalculationStatus] = useState<CalculationStatus | null>(null);
     const [coverageItems, setCoverageItems] = useState<CoverageWorkItem[]>([]);
     const [coverageWarnings, setCoverageWarnings] = useState<CoverageWarning[]>([]);
+    const [settlementModeOverrides, setSettlementModeOverrides] =
+        useState<Record<string, SettlementMode>>({});
     const [analysisFresh, setAnalysisFresh] = useState(true);
     const [quoteEmailSent, setQuoteEmailSent] = useState(false);
     const [confirmationIssues, setConfirmationIssues] = useState<string[] | null>(null);
@@ -104,7 +95,6 @@ export function DraftPanel({
     const [error, setError] = useState<string | null>(null);
     const [versionConflict, setVersionConflict] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
-    const [savedCoverageDecisionId, setSavedCoverageDecisionId] = useState<string | null>(null);
     const [previewGenerated, setPreviewGenerated] = useState(false);
     const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
     const [quoteSetupStatus, setQuoteSetupStatus] = useState<QuoteSetupStatus | null>(null);
@@ -162,8 +152,7 @@ export function DraftPanel({
         const snapshotWork = quoteSnapshot?.workItems.find((item) => item.workId === work.workId);
         const hasOpenClarification = snapshotWork?.clarificationQuestions
             .some((question) => question.status !== "ANSWERED") ?? false;
-        const hasUnmappedLineToMap = catalogItems.length > 0
-            && (snapshotWork?.unmappedLines.length ?? 0) > 0;
+        const hasUnmappedLine = (snapshotWork?.unmappedLines.length ?? 0) > 0;
         const hasVisibleQuoteLine = quoteSnapshot?.lineItems.some((line) =>
             line.workId === work.workId && displayedQuoteLineIds.has(line.lineItemId)) ?? false;
         const canConfirmWork = work.linkedLineItemId !== null
@@ -173,8 +162,9 @@ export function DraftPanel({
             && (work.status === "NEEDS_REVIEW"
                 || (work.status === "INCLUDED" && !work.userConfirmed));
 
-        return hasOpenClarification || hasUnmappedLineToMap || hasVisibleQuoteLine || canConfirmWork;
-    }), [catalogItems.length, coverageItems, displayedQuoteLineIds, quoteSnapshot]);
+        return work.status === "MISSING" || hasOpenClarification || hasUnmappedLine
+            || hasVisibleQuoteLine || canConfirmWork;
+    }), [coverageItems, displayedQuoteLineIds, quoteSnapshot]);
     const openClarificationCount = (quoteSnapshot?.workItems ?? [])
         .filter((work) => !excludedWorkIds.has(work.workId))
         .reduce((count, work) => count + work.clarificationQuestions
@@ -241,28 +231,6 @@ export function DraftPanel({
 
     useEffect(() => {
         let active = true;
-        if (!draftId) {
-            setCatalogItems([]);
-            return () => {
-                active = false;
-            };
-        }
-        apiFetch<CatalogItem[]>("/api/catalog")
-            .then((items) => {
-                if (active) setCatalogItems(items.filter((item) =>
-                    item.name.trim() !== "" && item.netSellingUnitPrice > 0
-                    && hasSupportedCatalogUnit(item.unit)));
-            })
-            .catch((err) => {
-                if (active) setError(err instanceof ApiError ? err.message : "A katalógus betöltése sikertelen.");
-            });
-        return () => {
-            active = false;
-        };
-    }, [draftId]);
-
-    useEffect(() => {
-        let active = true;
         const currentEmail = email;
 
         if (currentEmail?.draftEmail) {
@@ -288,6 +256,7 @@ export function DraftPanel({
             setTaxConfigurationValid(currentEmail.draftEmail.taxConfigurationValid ?? true);
             setDraftVersion(currentEmail.draftEmail.draftVersion ?? null);
             setQuoteSnapshot(currentEmail.draftEmail.quoteSnapshot ?? null);
+            setSettlementModeOverrides({});
             setNetQuotePrice(currentEmail.draftEmail.netQuotePrice ?? null);
             setCalculationStatus(currentEmail.draftEmail.calculationStatus ?? null);
             setCoverageItems(currentEmail.draftEmail.coverageItems ?? []);
@@ -334,6 +303,7 @@ export function DraftPanel({
             setTaxConfigurationValid(true);
             setDraftVersion(null);
             setQuoteSnapshot(null);
+            setSettlementModeOverrides({});
             setNetQuotePrice(null);
             setCalculationStatus(null);
             setCoverageItems([]);
@@ -346,7 +316,6 @@ export function DraftPanel({
         setManualDraftConfirmationOpen(false);
         setError(null);
         setSaveSuccess(null);
-        setSavedCoverageDecisionId(null);
         return () => {
             active = false;
         };
@@ -431,6 +400,7 @@ export function DraftPanel({
             setTaxConfigurationValid(data.taxConfigurationValid ?? true);
             setDraftVersion(data.draftVersion ?? null);
             setQuoteSnapshot(data.quoteSnapshot ?? null);
+            setSettlementModeOverrides({});
             setNetQuotePrice(data.netQuotePrice ?? null);
             setCalculationStatus(data.calculationStatus ?? null);
             setCoverageItems(data.coverageItems ?? []);
@@ -484,11 +454,19 @@ export function DraftPanel({
         }
     }
 
-    function buildPayload(items = lineItems) {
+    function buildPayload(
+        items = lineItems,
+        modes: Record<string, SettlementMode> = settlementModeOverrides,
+    ) {
+        const settlementModes: Record<string, SettlementMode> = {};
+        quoteSnapshot?.workItems.forEach((work) => {
+            settlementModes[work.workId] = modes[work.workId] ?? work.settlementMode;
+        });
         return {
             clientName: clientName || email?.fromAddress || "Érdeklődő",
             additionalNotes,
             includeAdditionalNotes,
+            settlementModes,
             lineItems: items.map((item) => ({
                 ...item,
                 quantity: item.quantity == null ? null : Number(item.quantity),
@@ -519,6 +497,7 @@ export function DraftPanel({
         setTaxConfigurationValid(data.taxConfigurationValid ?? true);
         setDraftVersion(data.draftVersion ?? null);
         setQuoteSnapshot(data.quoteSnapshot ?? null);
+        setSettlementModeOverrides({});
         setNetQuotePrice(data.netQuotePrice ?? null);
         setCalculationStatus(data.calculationStatus ?? null);
         setLineItems(fields.lineItems);
@@ -639,31 +618,6 @@ export function DraftPanel({
         return () => onRegisterSave(null);
     }, [onRegisterSave]);
 
-    async function addCatalogLine(
-        workId: string, catalogItemId: number, unmappedId: string | null,
-        parameters: { id: string; value: number; unit: string }[]
-    ) {
-        if (!draftId || busyAction !== null) return;
-        setBusyAction("save");
-        setError(null);
-        try {
-            const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/${draftId}/work-mappings`, {
-                method: "POST",
-                body: {
-                    workId, catalogItemId, expectedVersion: draftVersion, unmappedId,
-                    parameters,
-                },
-            });
-            applySavedDraft(data);
-            setSaveSuccess("A katalógustétel hozzáadva, a lefedettséget ellenőrizd újra.");
-        } catch (err) {
-            setVersionConflict(err instanceof ApiError && err.status === 409);
-            setError(err instanceof ApiError ? err.message : "A katalógustétel hozzáadása sikertelen.");
-        } finally {
-            setBusyAction(null);
-        }
-    }
-
     function updateLineItem(index: number, value: string | number) {
         invalidatePreview();
         const currentItem = lineItems[index];
@@ -706,14 +660,20 @@ export function DraftPanel({
             if (index !== lineIndex) return item;
             const parameters = [...(item.calculationParameters ?? [])];
             const parameter = parameters[parameterIndex];
+            const wasAiAssumption = parameter?.source === "AI_ASSUMPTION"
+                || (value === "" && quoteSnapshot?.lineItems
+                    .find((line) => line.lineItemId === item.lineItemId)
+                    ?.calculationPlan?.inputs
+                    .some((input) => input.id === parameter?.id && input.source === "AI_ASSUMPTION") === true);
+            const rejectingAssumption = wasAiAssumption && value === "";
             if (parameter) parameters[parameterIndex] = {
                 ...parameter,
                 value: value === "" ? null : Number(value),
-                source: parameter.source === "AI_ASSUMPTION" && value !== ""
-                    ? "USER_OVERRIDE" : parameter.source,
-                approved: parameter.source === "AI_ASSUMPTION" && value !== ""
+                source: rejectingAssumption
+                    ? "AI_ASSUMPTION" : wasAiAssumption && value !== "" ? "USER_OVERRIDE" : parameter.source,
+                approved: rejectingAssumption ? false : wasAiAssumption && value !== ""
                     ? true : parameter.approved,
-                rejected: false,
+                rejected: rejectingAssumption,
             };
             return {
                 ...item,
@@ -724,53 +684,18 @@ export function DraftPanel({
         }));
     }
 
-    function rejectAssumption(lineIndex: number, parameterIndex: number) {
-        invalidatePreview();
-        setLineItems((current) => current.map((item, index) => {
-            if (index !== lineIndex) return item;
-            const parameters = [...(item.calculationParameters ?? [])];
-            const parameter = parameters[parameterIndex];
-            if (parameter?.source === "AI_ASSUMPTION") {
-                parameters[parameterIndex] = {
-                    ...parameter, value: null, approved: false, rejected: true,
-                };
-            }
-            return {...item, assumptionsApproved: false, calculationParameters: parameters};
-        }));
-    }
-
     function updatePriceOverrideReason(index: number, reason: string) {
         setLineItems((current) => current.map((item, currentIndex) => currentIndex === index
             ? {...item, priceOverrideReason: reason}
             : item));
     }
 
-    function approveAssumptions(index: number, approved: boolean) {
-        invalidatePreview();
-        setLineItems((current) => current.map((item, currentIndex) => currentIndex === index
-            ? {
-                ...item,
-                assumptionsApproved: approved,
-                calculationParameters: (item.calculationParameters ?? []).map((parameter) =>
-                    parameter.source === "AI_ASSUMPTION"
-                        ? {...parameter, approved}
-                        : parameter),
-            }
-            : item));
-    }
-
-    async function approveWorkEstimate(workId: string) {
-        if (!draftId || busyAction !== null) return;
-        const estimateLines = (quoteSnapshot?.lineItems ?? []).filter((line) =>
-            line.workId === workId
-            && line.chargeable
-            && line.calculationResult.status === "ESTIMATE");
-        const estimateLineIds = new Set(estimateLines.map((line) => line.lineItemId));
-        const lineToInclude = estimateLines[0];
-        if (!lineToInclude) return;
-
-        const updatedItems = lineItems.map((item) => {
-            if (!item.lineItemId || !estimateLineIds.has(item.lineItemId)) return item;
+    function approveWorkAssumptions(workId: string): DraftLineItem[] {
+        const relatedLineIds = new Set((quoteSnapshot?.lineItems ?? [])
+            .filter((line) => line.workId === workId)
+            .map((line) => line.lineItemId));
+        return lineItems.map((item) => {
+            if (!item.lineItemId || !relatedLineIds.has(item.lineItemId)) return item;
             return {
                 ...item,
                 assumptionsApproved: true,
@@ -780,29 +705,22 @@ export function DraftPanel({
                         : parameter),
             };
         });
+    }
+
+    async function approveWorkEstimate(workId: string) {
+        if (!draftId || busyAction !== null) return;
+        const estimateLines = (quoteSnapshot?.lineItems ?? []).filter((line) =>
+            line.workId === workId
+            && line.chargeable
+            && line.calculationResult.status === "ESTIMATE");
+        const lineToInclude = estimateLines[0];
+        if (!lineToInclude) return;
+
+        const updatedItems = approveWorkAssumptions(workId);
         invalidatePreview();
         const saved = await saveCoverageDecision(
             workId, "INCLUDED", lineToInclude.lineItemId, updatedItems);
         if (saved) setSaveSuccess("A becslést jóváhagytad, a munka bekerült az ajánlatba.");
-    }
-
-    function approveAllAssumptions() {
-        invalidatePreview();
-        setLineItems((current) => current.map((item) => {
-            const parameters = item.calculationParameters ?? [];
-            const estimates = parameters.filter((parameter) =>
-                parameter.source === "AI_ASSUMPTION" && !parameter.rejected);
-            if (estimates.length === 0 || estimates.some((parameter) => parameter.value === null)) return item;
-            const updatedParameters = parameters.map((parameter) =>
-                parameter.source === "AI_ASSUMPTION" && parameter.value !== null && !parameter.rejected
-                    ? {...parameter, approved: true}
-                    : parameter);
-            return {
-                ...item,
-                assumptionsApproved: true,
-                calculationParameters: updatedParameters,
-            };
-        }));
     }
 
     async function saveCoverageDecision(
@@ -810,12 +728,12 @@ export function DraftPanel({
         status: CoverageStatus,
         lineItemId?: string,
         items = lineItems,
+        modes: Record<string, SettlementMode> = settlementModeOverrides,
     ): Promise<boolean> {
         if (!draftId || busyAction !== null) return false;
         setBusyAction("save");
         setError(null);
         setSaveSuccess(null);
-        setSavedCoverageDecisionId(null);
         invalidatePreview();
         try {
             const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/${draftId}/coverage/${encodeURIComponent(issueId)}`, {
@@ -823,11 +741,10 @@ export function DraftPanel({
                 body: {
                     status,
                     lineItemId: lineItemId ?? null,
-                    draft: buildPayload(items),
+                    draft: buildPayload(items, modes),
                 },
             });
             applySavedDraft(data);
-            setSavedCoverageDecisionId(issueId);
             return true;
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
@@ -836,6 +753,24 @@ export function DraftPanel({
         } finally {
             setBusyAction(null);
         }
+    }
+
+    function updateSettlementMode(
+        workId: string,
+        settlementMode: SettlementMode,
+        warningId: string,
+    ) {
+        const modes = {...settlementModeOverrides, [workId]: settlementMode};
+        setSettlementModeOverrides(modes);
+        void saveCoverageDecision(warningId, "INCLUDED", undefined, lineItems, modes).then((saved) => {
+            if (!saved) {
+                setSettlementModeOverrides((current) => {
+                    const next = {...current};
+                    delete next[workId];
+                    return next;
+                });
+            }
+        });
     }
 
     async function preview(markReviewed: boolean): Promise<boolean> {
@@ -901,7 +836,7 @@ export function DraftPanel({
 
     async function addManualLine(input: {
         name: string; quantity: number; unit: string; netUnitPrice: number;
-        itemType: NonNullable<DraftLineItem["itemType"]>; workId?: string;
+        itemType: NonNullable<DraftLineItem["itemType"]>; workId?: string; unmappedId?: string;
     }) {
         if (!draftId || draftVersion == null || busyAction !== null) return;
         setBusyAction("save");
@@ -1116,7 +1051,7 @@ export function DraftPanel({
                         />
                     )}
                     <span>
-                        {busyAction === "analyze" && "Mira elemzi a levelet és összeállítja a javasolt tételeket…"}
+                        {busyAction === "analyze" && "Mira elemzi a szöveget és összeállítja a javasolt tételeket…"}
                         {busyAction === "manual" && "A kézi ajánlat előkészítése folyamatban…"}
                         {busyAction === "save" && "Az ajánlat módosításainak mentése folyamatban…"}
                         {busyAction === "preview" && "A PDF-előnézet készítése folyamatban…"}
@@ -1131,20 +1066,9 @@ export function DraftPanel({
                 clientName={clientName}
                 additionalNotes={additionalNotes}
                 includeAdditionalNotes={includeAdditionalNotes}
-                coverageItems={coverageItemsForReview}
-                coverageWarnings={coverageWarnings}
-                savedCoverageDecisionId={savedCoverageDecisionId}
-                lineItems={lineItems}
-                quoteSnapshot={quoteSnapshot}
-                catalogItems={catalogItems}
-                onAddCatalogLine={addCatalogLine}
-                onResolveClarification={(clarificationId, action, value) => {
-                    void resolveClarification(clarificationId, action, value);
-                }}
                 notesDirty={isDirty}
                 notesSaving={busyAction === "save"}
                 saveSuccess={saveSuccess}
-                analysisFresh={analysisFresh}
                 quoteSetupStatus={quoteSetupStatus}
                 quoteSetupError={quoteSetupError}
                 busy={busyAction !== null}
@@ -1165,18 +1089,6 @@ export function DraftPanel({
                     invalidatePreview();
                     setIncludeAdditionalNotes(value);
                 }}
-                onSetWorkDecision={(workId, status, lineItemId) => {
-                    void saveCoverageDecision(workId, status, lineItemId);
-                }}
-                onApproveEstimate={(workId) => {
-                    void approveWorkEstimate(workId);
-                }}
-                onAcknowledgeWarning={(warningId, acknowledged) => {
-                    void saveCoverageDecision(
-                        warningId,
-                        acknowledged ? "INCLUDED" : "NEEDS_REVIEW",
-                    );
-                }}
             />
 
             {draftId && (
@@ -1184,18 +1096,38 @@ export function DraftPanel({
                     <QuoteLineItemsEditor
                         lineItems={lineItems}
                         quoteSnapshot={quoteSnapshot}
+                        coverageItems={coverageItems}
+                        coverageWarnings={coverageWarnings}
+                        settlementModeOverrides={settlementModeOverrides}
+                        analysisFresh={analysisFresh}
                         busy={busyAction !== null}
                         onUpdateQuantity={updateLineItem}
                         onUpdateUnitPrice={updateUnitPrice}
                         onUpdatePriceReason={updatePriceOverrideReason}
-                        onUpdateParameter={updateCalculationParameter}
-                        onApproveAssumptions={approveAssumptions}
-                        onApproveAllAssumptions={approveAllAssumptions}
-                        onRejectAssumption={rejectAssumption}
                         onAddManualLine={addManualLine}
                         onDeleteAiRecommendation={deleteAiRecommendation}
                         onUpdateManualLine={updateManualLine}
                         onDeleteLine={deleteLine}
+                        onSetWorkDecision={(workId, status, lineItemId) => {
+                            const updatedItems = status === "INCLUDED"
+                                ? approveWorkAssumptions(workId)
+                                : lineItems;
+                            void saveCoverageDecision(workId, status, lineItemId, updatedItems);
+                        }}
+                        onApproveEstimate={(workId) => {
+                            void approveWorkEstimate(workId);
+                        }}
+                        onAcknowledgeWarning={(warningId, acknowledged) => {
+                            void saveCoverageDecision(
+                                warningId,
+                                acknowledged ? "INCLUDED" : "NEEDS_REVIEW",
+                            );
+                        }}
+                        onUpdateParameter={updateCalculationParameter}
+                        onUpdateSettlementMode={updateSettlementMode}
+                        onResolveClarification={(clarificationId, action, value) => {
+                            void resolveClarification(clarificationId, action, value);
+                        }}
                     />
                     <DraftActions
                         draftId={draftId}
@@ -1214,7 +1146,7 @@ export function DraftPanel({
                         vatAmount={displayedVatAmount}
                         grossTotal={displayedGrossTotal}
                         taxConfigurationValid={taxConfigurationValid}
-                        onSave={save}
+                        onSave={() => void save()}
                         onPreview={() => preview(true)}
                         onSendQuoteEmail={sendQuoteEmail}
                     />
@@ -1262,7 +1194,7 @@ export function DraftPanel({
                     onCancel={() => {
                         setConfirmationIssues(null);
                         setConfirmationFingerprint(null);
-                        document.getElementById("quote-coverage")?.scrollIntoView({
+                        document.getElementById("quote-lines")?.scrollIntoView({
                             behavior: "smooth",
                             block: "center",
                         });

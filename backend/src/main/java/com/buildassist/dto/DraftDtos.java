@@ -2,10 +2,12 @@ package com.buildassist.dto;
 
 import com.buildassist.calculation.CalculationStatus;
 import com.buildassist.calculation.DraftQuoteSnapshot;
+import com.buildassist.calculation.SettlementMode;
 import jakarta.validation.constraints.NotBlank;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 public final class DraftDtos {
 
@@ -144,9 +146,17 @@ public final class DraftDtos {
     public record FinalizeDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems,
                                        String additionalNotes, Boolean includeAdditionalNotes,
                                        Boolean confirmIncomplete, String confirmedFingerprint,
-                                       Long expectedVersion) {
+                                       Long expectedVersion, Map<String, SettlementMode> settlementModes) {
+        public FinalizeDraftRequest(
+                String clientName, List<AiDtos.DraftLineItem> lineItems, String additionalNotes,
+                Boolean includeAdditionalNotes, Boolean confirmIncomplete,
+                String confirmedFingerprint, Long expectedVersion) {
+            this(clientName, lineItems, additionalNotes, includeAdditionalNotes,
+                    confirmIncomplete, confirmedFingerprint, expectedVersion, null);
+        }
+
         public FinalizeDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems) {
-            this(clientName, lineItems, null, null, false, null, null);
+            this(clientName, lineItems, null, null, false, null, null, null);
         }
 
         public FinalizeDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems,
@@ -175,16 +185,22 @@ public final class DraftDtos {
 
     public record SaveDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems,
                                    String additionalNotes, Boolean includeAdditionalNotes,
-                                   Long expectedVersion) {
+                                   Long expectedVersion, Map<String, SettlementMode> settlementModes) {
+        public SaveDraftRequest(
+                String clientName, List<AiDtos.DraftLineItem> lineItems,
+                String additionalNotes, Boolean includeAdditionalNotes, Long expectedVersion) {
+            this(clientName, lineItems, additionalNotes, includeAdditionalNotes, expectedVersion, null);
+        }
+
         public SaveDraftRequest(String clientName, List<AiDtos.DraftLineItem> lineItems,
                                 String additionalNotes) {
-            this(clientName, lineItems, additionalNotes, null, null);
+            this(clientName, lineItems, additionalNotes, null, null, null);
         }
 
         public SaveDraftRequest(
                 String clientName, List<AiDtos.DraftLineItem> lineItems,
                 String additionalNotes, Boolean includeAdditionalNotes) {
-            this(clientName, lineItems, additionalNotes, includeAdditionalNotes, null);
+            this(clientName, lineItems, additionalNotes, includeAdditionalNotes, null, null);
         }
     }
 
@@ -232,7 +248,13 @@ public final class DraftDtos {
 
     public record AddManualLineRequest(
             String name, BigDecimal quantity, String unit, BigDecimal netUnitPrice,
-            com.buildassist.calculation.CatalogItemType itemType, String workId, Long expectedVersion) {
+            com.buildassist.calculation.CatalogItemType itemType, String workId, String unmappedId,
+            Long expectedVersion) {
+        public AddManualLineRequest(
+                String name, BigDecimal quantity, String unit, BigDecimal netUnitPrice,
+                com.buildassist.calculation.CatalogItemType itemType, String workId, Long expectedVersion) {
+            this(name, quantity, unit, netUnitPrice, itemType, workId, null, expectedVersion);
+        }
     }
 
     public enum ClarificationAction {

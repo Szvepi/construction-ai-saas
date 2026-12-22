@@ -31,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuoteCoverageServiceTest {
 
+    private static final String UNVERIFIED_SETTLEMENT_WARNING =
+            "Az elszámolási mód AI-javaslatát nem támasztja alá ellenőrizhető szövegrész.";
+
     private QuoteCoverageService service;
 
     @BeforeEach
@@ -138,6 +141,41 @@ class QuoteCoverageServiceTest {
     }
 
     @Test
+    void unlinkedSettlementWarningIsHiddenAndDoesNotBlockQuoteCompletion() {
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "work-a", "Konnektor szerelése", InputSource.CUSTOMER_EMAIL,
+                new Quantity(BigDecimal.valueOf(20), QuantityUnit.EACH), "db",
+                SettlementMode.MATERIAL_AND_LABOR, WorkRecognitionStatus.NEEDS_REVIEW,
+                100L, "Konnektor szerelése", "Konnektor szerelése.", true,
+                List.of(), List.of(), List.of(), List.of());
+        DraftQuoteSnapshot quote = snapshot(
+                List.of(work),
+                List.of(line("line-a", "work-a", 20, CalculationStatus.VALID)));
+        List<CoverageDecision> decisions = service.setDecision(
+                List.of(), "work-a", CoverageStatus.INCLUDED, "line-a", quote);
+
+        var response = service.response(
+                quote, decisions, List.of(UNVERIFIED_SETTLEMENT_WARNING), List.of(), true, "fingerprint");
+
+        assertTrue(response.warnings().isEmpty());
+        assertTrue(response.unresolvedIssues().isEmpty());
+    }
+
+    @Test
+    void linkedSettlementWarningRemainsAvailableForLineSpecificReview() {
+        DraftQuoteSnapshot.QuoteLineSnapshot line = withReviewReason(
+                line("line-a", "work-a", 20, CalculationStatus.VALID), UNVERIFIED_SETTLEMENT_WARNING);
+        DraftQuoteSnapshot quote = snapshot(
+                List.of(work("work-a", "Konnektor szerelése", 20)), List.of(line));
+
+        var response = service.response(
+                quote, List.of(), List.of(UNVERIFIED_SETTLEMENT_WARNING), List.of(), true, "fingerprint");
+
+        assertEquals(UNVERIFIED_SETTLEMENT_WARNING, response.warnings().getFirst().text());
+        assertEquals(List.of(UNVERIFIED_SETTLEMENT_WARNING), response.unresolvedIssues());
+    }
+
+    @Test
     void decisionsCanOnlyLinkAValidLineDirectlyOwnedByTheWork() {
         DraftQuoteSnapshot snapshot = snapshot(
                 List.of(work("work-a", "Konnektor", 20), work("work-b", "Kapcsoló", 8)),
@@ -238,6 +276,22 @@ class QuoteCoverageServiceTest {
                 original.calculationResult(), original.requiredQuantity(), original.procurementQuantity(),
                 original.customerChargeQuantity(), null, false, null, original.explanation(),
                 original.netLineTotal(), true, null, List.of());
+    }
+
+    private DraftQuoteSnapshot.QuoteLineSnapshot withReviewReason(
+            DraftQuoteSnapshot.QuoteLineSnapshot original, String reason) {
+        CalculationPlan plan = original.calculationPlan();
+        return new DraftQuoteSnapshot.QuoteLineSnapshot(
+                original.lineItemId(), original.workId(), original.catalogItemId(), original.catalogItem(),
+                original.settlementMode(), original.requirements(),
+                new CalculationPlan(plan.inputs(), plan.steps(), plan.outputReference(), List.of(reason)),
+                original.calculationResult(), original.requiredQuantity(), original.procurementQuantity(),
+                original.customerChargeQuantity(), original.userOverrideQuantity(),
+                original.assumptionsApproved(), original.approvedFingerprint(), original.explanation(),
+                original.netLineTotal(), original.chargeable(), original.procurementPackageCount(),
+                original.assumptions(), original.procurementOutputReference(),
+                original.procurementPackageCountReference(), original.manualNetUnitPrice(),
+                original.manualPriceReason(), original.userOverrideLine());
     }
 
     private DraftQuoteSnapshot snapshot(

@@ -55,6 +55,7 @@ export type QuoteSetupStatus = {
 
 export type CalculationStatus = "VALID" | "ESTIMATE" | "NEEDS_INPUT" | "NEEDS_REVIEW" | "INVALID";
 export type WorkRecognitionStatus = "MAPPED" | "PARTIALLY_MAPPED" | "UNMAPPED" | "NEEDS_REVIEW";
+export type SettlementMode = "MATERIAL_AND_LABOR" | "LABOR_ONLY" | "CUSTOMER_SUPPLIED_MATERIAL";
 export type CalculationInputSource =
   | "CUSTOMER_EMAIL"
   | "CUSTOMER_SUPPLEMENT"
@@ -76,7 +77,7 @@ export type DraftQuoteSnapshot = {
     sourceEvidence: string | null;
     customerRequestedQuantity: SnapshotQuantity | null;
     customerRequestedUnit: string | null;
-    settlementMode: "MATERIAL_AND_LABOR" | "LABOR_ONLY" | "CUSTOMER_SUPPLIED_MATERIAL";
+    settlementMode: SettlementMode;
     recognitionStatus: WorkRecognitionStatus;
     suggestedCatalogItemId: number | null;
     explanation: string | null;
@@ -111,7 +112,7 @@ export type DraftQuoteSnapshot = {
       estimatedOwnLaborUnitCost: number | null;
       calculationConfig: CatalogCalculationConfig | null;
     } | null;
-    settlementMode: "MATERIAL_AND_LABOR" | "LABOR_ONLY" | "CUSTOMER_SUPPLIED_MATERIAL";
+    settlementMode: SettlementMode;
     requirements: {
       requirementId: string;
       component: "MATERIAL" | "LABOR" | "OTHER";
