@@ -34,6 +34,14 @@ public class EmailDraftController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/manual/{emailId}")
+    public ResponseEntity<DraftDtos.GenerateDraftResponse> createManualDraft(
+            @PathVariable Long emailId,
+            @RequestBody(required = false) DraftDtos.ManualDraftRequest request) {
+        return ResponseEntity.ok(aiDraftService.createManualDraft(
+                emailId, request, SecurityUtils.currentUserId()));
+    }
+
     @PostMapping("/notes/{emailId}")
     public ResponseEntity<DraftDtos.AdditionalNotesResponse> saveAdditionalNotes(
             @PathVariable Long emailId,

@@ -75,14 +75,7 @@ public final class DraftQuoteLineEditor {
             }
         }
 
-        boolean inputValueChanged = line.calculationPlan().inputs().stream()
-                .map(input -> submittedById.get(input.id()))
-                .filter(Objects::nonNull)
-                .anyMatch(input -> !Objects.equals(input.value(),
-                        line.calculationPlan().inputs().stream()
-                                .filter(original -> original.id().equals(input.id()))
-                                .findFirst().orElseThrow().value()));
-        boolean effectiveApproval = approveAssumptions && !inputValueChanged;
+        boolean approvalRequested = approveAssumptions;
         List<CalculationInput> inputs = new ArrayList<>();
         for (CalculationInput original : line.calculationPlan().inputs()) {
             CalculationParameter submitted = submittedById.remove(original.id());
@@ -110,7 +103,7 @@ public final class DraftQuoteLineEditor {
                 source = InputSource.USER_OVERRIDE;
                 approved = true;
             } else if (source == InputSource.AI_ASSUMPTION) {
-                approved = effectiveApproval && value != null;
+                approved = approvalRequested && value != null;
             } else if (!Objects.equals(original.value(), value)) {
                 source = InputSource.USER_OVERRIDE;
                 approved = true;
@@ -130,7 +123,7 @@ public final class DraftQuoteLineEditor {
                 .toList();
         boolean unresolvedAiAssumption = inputs.stream().anyMatch(input ->
                 input.source() == InputSource.AI_ASSUMPTION && input.value() != null && !input.approved())
-                || (!assumptions.isEmpty() && !effectiveApproval);
+                || (!assumptions.isEmpty() && !approvalRequested);
         Set<String> usedInputs = line.calculationPlan().steps().stream()
                 .flatMap(step -> step.operands().stream())
                 .collect(java.util.stream.Collectors.toSet());
@@ -138,6 +131,8 @@ public final class DraftQuoteLineEditor {
                 .anyMatch(input -> usedInputs.contains(input.id()) && input.value() == null);
         List<String> reviewReasons = line.calculationPlan().reviewReasons().stream()
                 .filter(reason -> !matchesResolvedReason(reason, parameterId, resolvedReason))
+                .filter(reason -> !approvalRequested
+                        || (missingUsedInput && reason.startsWith("Hiányzó paraméter:")))
                 .filter(reason -> !reason.startsWith("AI-javaslat,") || unresolvedAiAssumption)
                 .filter(reason -> missingUsedInput || !reason.startsWith("Hiányzó paraméter:"))
                 .toList();
@@ -145,10 +140,9 @@ public final class DraftQuoteLineEditor {
                 inputs, line.calculationPlan().steps(),
                 line.calculationPlan().outputReference(), reviewReasons));
         CalculationResult result = calculator.calculate(plan);
-        boolean assumptionsApproved = effectiveApproval
+        boolean assumptionsApproved = approvalRequested
                 && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
-                && !input.approved())
-                && (assumptions.isEmpty() || effectiveApproval);
+                && !input.approved());
         String approvedFingerprint = assumptionsApproved ? fingerprint(plan) : null;
         if (!hasCalculatedQuantity(result.status())) {
             List<DraftQuoteSnapshot.RequirementSnapshot> incomplete = line.requirements().stream()

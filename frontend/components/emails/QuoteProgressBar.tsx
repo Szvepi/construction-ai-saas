@@ -30,17 +30,15 @@ export function QuoteProgressBar({progress}: Props) {
         && progress.unacknowledgedWarningCount === 0;
     const currentStep = !progress.analysisComplete
         ? "analysis"
-        : !workReviewComplete
-            ? "work"
-            : !progress.quoteReady
-                ? "quote"
-                : !progress.quoteEmailSent
-                    ? "send"
-                    : null;
+        : !progress.quoteReady
+            ? "quote"
+            : !progress.quoteEmailSent
+                ? "send"
+                : null;
     const steps: Step[] = [
         {
             id: "analysis",
-            label: "E-mail elemzése",
+            label: "Ajánlat előkészítése",
             targetId: "draft-analysis",
             done: progress.analysisComplete,
         },
@@ -49,6 +47,7 @@ export function QuoteProgressBar({progress}: Props) {
             label: "Kért munkák",
             targetId: "quote-coverage",
             done: workReviewComplete,
+            optional: true,
         },
         {
             id: "quote",
@@ -72,29 +71,20 @@ export function QuoteProgressBar({progress}: Props) {
     ];
     const requiredDoneCount = [
         progress.analysisComplete,
-        workReviewComplete,
         progress.quoteReady,
         progress.quoteEmailSent,
     ].filter(Boolean).length;
-    const progressPercent = Math.round(requiredDoneCount / 4 * 100);
+    const progressPercent = Math.round(requiredDoneCount / 3 * 100);
 
     const currentMessage = currentStep === "analysis"
-        ? "Indítsd el az e-mail AI-elemzését."
-        : currentStep === "work"
-            ? !progress.analysisFresh
-                ? "A kiegészítő szöveg változott. Indíts új elemzést."
-                : progress.openClarificationCount > 0
-                    ? `${progress.openClarificationCount} pontosító kérdés vár válaszra.`
-                    : progress.unresolvedWorkCount > 0
-                        ? `${progress.unresolvedWorkCount} felismert munka vár ellenőrzésre.`
-                        : `${progress.unacknowledgedWarningCount} figyelmeztetés vár ellenőrzésre.`
-            : currentStep === "quote"
-                ? progress.lineItemCount === 0
-                    ? "Adj hozzá legalább egy ajánlati sort."
-                    : "Ellenőrizd a mennyiségeket, a számításokat és az adóbeállítást."
-                : currentStep === "send"
-                    ? "Az ajánlat elkészült. E-mailben elküldheted az ügyfélnek."
-                    : "Az ajánlatot tartalmazó e-mail elküldve.";
+        ? "Indíts AI-elemzést, vagy készíts kézi ajánlatot."
+        : currentStep === "quote"
+            ? progress.lineItemCount === 0
+                ? "Adj hozzá legalább egy ajánlati sort."
+                : "Ellenőrizd a mennyiségeket, a számításokat és az adóbeállítást."
+            : currentStep === "send"
+                ? "Az ajánlat elkészült. E-mailben elküldheted az ügyfélnek."
+                : "Az ajánlatot tartalmazó e-mail elküldve.";
 
     function scrollToStep(targetId: string) {
         const target = document.getElementById(targetId)
@@ -113,7 +103,7 @@ export function QuoteProgressBar({progress}: Props) {
                     <p className="mt-0.5 text-xs text-slate-500">A PDF-előnézet opcionális</p>
                 </div>
                 <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-                    {requiredDoneCount}/4 kötelező lépés
+                    {requiredDoneCount}/3 kötelező lépés
                 </span>
             </div>
             <div
@@ -123,7 +113,7 @@ export function QuoteProgressBar({progress}: Props) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progressPercent}
-                aria-valuetext={`${requiredDoneCount} a 4 kötelező lépésből kész`}
+                aria-valuetext={`${requiredDoneCount} a 3 kötelező lépésből kész`}
             >
                 <div
                     className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-700 transition-[width] duration-500"

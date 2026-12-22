@@ -174,6 +174,38 @@ public class AiDraftService {
                 savedDraft.getVersion());
     }
 
+    @Transactional
+    public DraftDtos.GenerateDraftResponse createManualDraft(
+            Long emailId, DraftDtos.ManualDraftRequest request, Long userId) {
+        Email email = emailRepository.findByIdAndUserId(emailId, userId)
+                .or(() -> emailRepository.findByIdAndGmailConnectionUserId(emailId, userId))
+                .orElseThrow(() -> new IllegalArgumentException("Az e-mail nem található, vagy nincs hozzáférésed."));
+        String additionalNotes = normalizeOptional(request == null ? null : request.additionalNotes());
+        String clientName = normalizeOptional(request == null ? null : request.clientName());
+        if (clientName == null) {
+            clientName = normalizeOptional(email.getFromAddress());
+        }
+        if (clientName == null) {
+            clientName = "Érdeklődő";
+        }
+
+        EmailDraft draft = new EmailDraft();
+        draft.setEmail(email);
+        draft.setDraftBody("");
+        draft.setClientName(clientName);
+        draft.setAdditionalNotes(additionalNotes);
+        draft.setIncludeAdditionalNotes(false);
+        draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
+        draft.setReviewWarningsJson(writeJson(List.of()));
+        draft.setCoverageDecisionsJson(writeJson(List.of()));
+        draft.setAcknowledgedWarningsJson(writeJson(List.of()));
+        draft.setAnalysisFingerprint(
+                quoteCoverageService.analysisFingerprint(email.getBodyText(), additionalNotes));
+        snapshotService.save(draft, new DraftQuoteSnapshot(
+                DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, null, List.of(), List.of()));
+        return toResponse(emailDraftRepository.save(draft), userId);
+    }
+
     private List<CoverageDecision> preserveCoverageDecisions(
             EmailDraft previousDraft, DraftQuoteSnapshot previous, DraftQuoteSnapshot analyzed) {
         Map<String, QuoteWorkSnapshot> previousWorks = new HashMap<>();
@@ -1772,10 +1804,6 @@ public class AiDraftService {
                         != DraftQuoteSnapshot.ClarificationStatus.ANSWERED);
     }
 
-    private boolean hasAiRecommendations(DraftQuoteSnapshot snapshot) {
-        return snapshot.workItems().stream().anyMatch(this::isAiRecommendation);
-    }
-
     private boolean isAiRecommendation(QuoteWorkSnapshot work) {
         return !work.explicitlyRequested()
                 && work.recognitionStatus() == WorkRecognitionStatus.NEEDS_REVIEW;
@@ -1957,12 +1985,6 @@ public class AiDraftService {
                         || line.calculationResult().status() == CalculationStatus.ESTIMATE)) {
             return CalculationStatus.NEEDS_REVIEW;
         }
-        if (snapshot.workItems().stream()
-                .filter(work -> !excluded.contains(work.workId()))
-                .filter(work -> !isAiRecommendation(work))
-                .anyMatch(work -> work.recognitionStatus() != WorkRecognitionStatus.MAPPED)) {
-            return CalculationStatus.NEEDS_REVIEW;
-        }
         if (lines.stream().noneMatch(QuoteLineSnapshot::chargeable)
                 || lines.stream().filter(QuoteLineSnapshot::chargeable)
                 .anyMatch(line -> line.netLineTotal() == null)) {
@@ -2001,17 +2023,7 @@ public class AiDraftService {
     }
 
     private void ensurePreviewable(DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
-        quoteSetupValidationService.requireReady(userId);
-        if (hasOpenClarifications(snapshot, draft)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.CONFLICT,
-                    "A még nyitott pontosító kérdések vagy szükséges helyszíni felmérések lezárása előtt az ajánlat nem véglegesíthető.");
-        }
-        if (hasAiRecommendations(snapshot)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.CONFLICT,
-                    "Az AI-ajánlásokat vedd fel az ajánlatba vagy töröld, mielőtt véglegesíted.");
-        }
+        quoteSetupValidationService.requireCompanyProfileReady(userId);
         if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
             for (QuoteLineSnapshot line : snapshot.lineItems()) {
                 if (excludedWorkIds(draft).contains(line.workId())) {
@@ -2037,22 +2049,10 @@ public class AiDraftService {
             throw new IllegalArgumentException(
                     "Az ajánlat hiányos vagy ellenőrzést igényel. A PDF és az e-mail nem készíthető el.");
         }
-        CoverageResponse coverage = coverageFor(draft, snapshot);
         if (!quoteCoverageService.duplicateChargeWorkIds(
                 snapshot, excludedWorkIds(draft)).isEmpty()) {
             throw new IllegalArgumentException(
                     "Bizonyított kettős elszámolás miatt az ajánlat nem véglegesíthető. Távolítsd el az egyik duplikált sort.");
-        }
-        if (!coverage.analysisFresh()) {
-            throw new IllegalArgumentException(
-                    "Az ügyfélszöveg vagy a kiegészítő információ megváltozott; futtass új AI-elemzést.");
-        }
-        boolean unresolvedWork = coverage.workItems().stream()
-                .anyMatch(work -> work.status() != CoverageStatus.INCLUDED
-                        && work.status() != CoverageStatus.EXCLUDED);
-        if (unresolvedWork) {
-            throw new IllegalArgumentException(
-                    "Minden ügyféligényt le kell fedni vagy kifejezetten ki kell zárni az ajánlatból.");
         }
         TaxSummary tax = taxSummary(snapshot, draft, userId);
         if (!tax.configurationValid()) {

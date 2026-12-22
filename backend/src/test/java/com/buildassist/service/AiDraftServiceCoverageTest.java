@@ -186,6 +186,43 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void manualQuoteCanBeCreatedAndPreviewedWithoutAiOrCatalog() throws Exception {
+        when(templateEngine.process(eq("draft"), any(Context.class))).thenReturn("<html>manual quote</html>");
+        when(quotePdfService.render("<html>manual quote</html>"))
+                .thenReturn("%PDF-manual".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+
+        DraftDtos.GenerateDraftResponse empty = aiDraftService.createManualDraft(
+                EMAIL_ID, new DraftDtos.ManualDraftRequest("Kézi ügyfél", "Telefonon egyeztetve"), USER_ID);
+        assertTrue(empty.quoteSnapshot().lineItems().isEmpty());
+        assertTrue(empty.quoteSnapshot().workItems().isEmpty());
+
+        DraftDtos.GenerateDraftResponse withLine = aiDraftService.addManualLine(
+                empty.draftId(), new DraftDtos.AddManualLineRequest(
+                        "Kézi festési munka", new BigDecimal("45"), "m2",
+                        new BigDecimal("3500"), CatalogItemType.LABOR, null, empty.draftVersion()), USER_ID);
+        DraftDtos.GenerateDraftResponse preview = aiDraftService.previewDraft(
+                empty.draftId(), new DraftDtos.FinalizeDraftRequest(
+                        withLine.clientName(), withLine.lineItems(), withLine.additionalNotes(),
+                        withLine.includeAdditionalNotes(), false, null, withLine.draftVersion()), USER_ID);
+        byte[] pdf = aiDraftService.generatePdf(empty.draftId(), USER_ID);
+        AiDtos.CoverageResponse coverage = aiDraftService.getCoverage(empty.draftId(), USER_ID);
+        DraftDtos.GenerateDraftResponse sent = aiDraftService.finalizeDraft(
+                empty.draftId(), new DraftDtos.FinalizeDraftRequest(
+                        withLine.clientName(), withLine.lineItems(), withLine.additionalNotes(),
+                        withLine.includeAdditionalNotes(), false, coverage.quoteFingerprint(),
+                        withLine.draftVersion()), USER_ID);
+
+        assertEquals("<html>manual quote</html>", preview.draftBody());
+        assertTrue(pdf.length > 0);
+        assertTrue(sent.quoteEmailSent());
+        verify(quoteSetupValidationService, times(3)).requireCompanyProfileReady(USER_ID);
+        verify(quoteSetupValidationService, never()).requireReady(USER_ID);
+        verify(aiQuoteExtractionService, never()).extract(any(Email.class), any(), any(), any());
+        verify(quoteEmailDeliveryService).sendQuote(
+                eq(email), any(byte[].class), eq("MIRA-ajanlat.pdf"), eq("Kézi ügyfél"), any());
+    }
+
+    @Test
     void passesTheUsersSavedTradeProfileToQuoteExtraction() throws Exception {
         User user = new User();
         user.setId(USER_ID);
@@ -587,12 +624,10 @@ class AiDraftServiceCoverageTest {
                         analysis.draftVersion()), USER_ID);
         assertEquals(DraftQuoteSnapshot.ClarificationStatus.SITE_VISIT_REQUIRED,
                 siteVisit.quoteSnapshot().workItems().getFirst().clarificationQuestions().getFirst().status());
-        org.springframework.web.server.ResponseStatusException blocked = assertThrows(
-                org.springframework.web.server.ResponseStatusException.class, () -> aiDraftService.previewDraft(
+        assertThrows(IllegalArgumentException.class, () -> aiDraftService.previewDraft(
                 DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
                         siteVisit.clientName(), siteVisit.lineItems(), siteVisit.additionalNotes(),
                         siteVisit.includeAdditionalNotes(), false, null, siteVisit.draftVersion()), USER_ID));
-        assertEquals(org.springframework.http.HttpStatus.CONFLICT, blocked.getStatusCode());
 
         DraftDtos.GenerateDraftResponse resolved = aiDraftService.resolveClarifications(
                 DRAFT_ID, new DraftDtos.ResolveClarificationsRequest(
@@ -844,7 +879,7 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
-    void aiRecommendationCanBeAddedAsManualQuoteLineOrDeleted() throws Exception {
+    void unresolvedAiRecommendationDoesNotBlockAValidQuotePreview() throws Exception {
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
@@ -856,12 +891,12 @@ class AiDraftServiceCoverageTest {
 
         assertEquals(1, analysis.lineItems().size());
         assertEquals(1, analysis.coverageItems().size());
-        org.springframework.web.server.ResponseStatusException blocked = assertThrows(
-                org.springframework.web.server.ResponseStatusException.class,
-                () -> aiDraftService.previewDraft(DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
+        when(templateEngine.process(eq("draft"), any(Context.class))).thenReturn("<html>quote</html>");
+        DraftDtos.GenerateDraftResponse preview = aiDraftService.previewDraft(
+                DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
                         analysis.clientName(), analysis.lineItems(), null, true,
-                        false, null, analysis.draftVersion()), USER_ID));
-        assertEquals(org.springframework.http.HttpStatus.CONFLICT, blocked.getStatusCode());
+                        false, null, analysis.draftVersion()), USER_ID);
+        assertEquals("<html>quote</html>", preview.draftBody());
 
         DraftDtos.GenerateDraftResponse deleted = aiDraftService.deleteAiRecommendation(
                 DRAFT_ID, recommendation.workId(), analysis.draftVersion(), USER_ID);
@@ -885,6 +920,30 @@ class AiDraftServiceCoverageTest {
         assertEquals(InputSource.USER_OVERRIDE, quotedRecommendation.source());
         assertEquals(2, added.lineItems().size());
         assertEquals(1, added.coverageItems().size());
+    }
+
+    @Test
+    void unresolvedAiRecommendationDoesNotBlockConfirmedQuoteEmail() throws Exception {
+        when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
+                .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
+                .thenReturn(recommendationExtraction());
+        when(templateEngine.process(eq("draft"), any(Context.class))).thenReturn("<html>quote</html>");
+        when(quotePdfService.render("<html>quote</html>"))
+                .thenReturn("%PDF-quote".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+        AiDtos.CoverageResponse coverage = aiDraftService.getCoverage(DRAFT_ID, USER_ID);
+
+        DraftDtos.GenerateDraftResponse sent = aiDraftService.finalizeDraft(
+                DRAFT_ID, new DraftDtos.FinalizeDraftRequest(
+                        analysis.clientName(), analysis.lineItems(), analysis.additionalNotes(),
+                        analysis.includeAdditionalNotes(), true, coverage.quoteFingerprint(),
+                        analysis.draftVersion()), USER_ID);
+
+        assertTrue(sent.quoteEmailSent());
+        verify(quoteEmailDeliveryService).sendQuote(
+                eq(email), any(byte[].class), eq("MIRA-ajanlat.pdf"),
+                eq(analysis.clientName()), any());
     }
 
     @Test

@@ -15,7 +15,11 @@ import com.buildassist.calculation.InputSource;
 import com.buildassist.calculation.Quantity;
 import com.buildassist.calculation.QuantityUnit;
 import com.buildassist.calculation.SettlementMode;
+import com.buildassist.calculation.WorkRecognitionStatus;
 import com.buildassist.dto.AiDtos.CalculationParameter;
+import com.buildassist.dto.AiDtos.CoverageDecision;
+import com.buildassist.dto.AiDtos.CoverageStatus;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +27,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DraftQuoteLineEditorTest {
 
@@ -92,6 +98,77 @@ class DraftQuoteLineEditorTest {
         assertEquals(InputSource.USER_OVERRIDE, thickness.source());
         assertEquals(true, thickness.approved());
         assertEquals(CalculationStatus.VALID, confirmed.calculationResult().status());
+    }
+
+    @Test
+    void approvingEstimateResolvesSoftReviewReasonsAndAllowsInclusionWithChangedInput() {
+        DraftQuoteSnapshot.QuoteLineSnapshot original = missingThicknessLine();
+        CalculationPlan plan = new CalculationPlan(
+                original.calculationPlan().inputs(), original.calculationPlan().steps(),
+                original.calculationPlan().outputReference(),
+                List.of("Az elszámolási mód AI-javaslatát nem támasztja alá ellenőrizhető szövegrész.",
+                        "A helyi javítások felülete nincs megadva, ezért a területmennyiség nem számítható ki.",
+                        "Kézi ellenőrzés szükséges.",
+                        "AI-javaslat, kivitelezői ellenőrzés szükséges: vastagság"));
+        DraftQuoteSnapshot.QuoteLineSnapshot line = withPlan(original, plan);
+        List<CalculationParameter> parameters = List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.15"), "m", "AI_ASSUMPTION", false));
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+
+        DraftQuoteSnapshot.QuoteLineSnapshot estimate = editor.apply(line, parameters, false);
+        assertEquals(CalculationStatus.ESTIMATE, estimate.calculationResult().status());
+
+        DraftQuoteSnapshot.QuoteLineSnapshot approved = editor.apply(
+                estimate, List.of(
+                        new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                        new CalculationParameter("thickness", new BigDecimal("0.20"), "m",
+                                "USER_OVERRIDE", true)), true);
+        assertEquals(CalculationStatus.VALID, approved.calculationResult().status());
+        assertTrue(approved.calculationPlan().reviewReasons().isEmpty());
+        assertTrue(approved.assumptionsApproved());
+        assertEquals(0, new BigDecimal("9.0").compareTo(approved.requiredQuantity().value()));
+
+        DraftQuoteSnapshot snapshot = new DraftQuoteSnapshot(
+                DraftQuoteSnapshot.CURRENT_SCHEMA_VERSION, null,
+                List.of(new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                        "work-base", "Zúzottkő terítés", InputSource.CUSTOMER_EMAIL,
+                        null, null, SettlementMode.MATERIAL_AND_LABOR,
+                        WorkRecognitionStatus.MAPPED, null, null, null, true,
+                        List.of(), List.of(), List.of(), List.of())),
+                List.of(approved));
+        QuoteCoverageService coverage = new QuoteCoverageService(new ObjectMapper().findAndRegisterModules());
+        List<CoverageDecision> decisions = coverage.setDecision(
+                List.of(), "work-base", CoverageStatus.INCLUDED,
+                approved.lineItemId(), snapshot);
+
+        assertEquals(CoverageStatus.INCLUDED,
+                coverage.evaluate(snapshot, decisions).getFirst().status());
+    }
+
+    @Test
+    void approvalDoesNotHideMissingInputsOrInvalidCalculationPlans() {
+        DraftQuoteSnapshot.QuoteLineSnapshot original = missingThicknessLine();
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+        DraftQuoteSnapshot.QuoteLineSnapshot missingInput = editor.apply(original, List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", null, "m", "AI_ASSUMPTION", false)), true);
+        assertEquals(CalculationStatus.NEEDS_INPUT, missingInput.calculationResult().status());
+        assertNull(missingInput.requiredQuantity());
+
+        CalculationPlan invalidPlan = new CalculationPlan(
+                original.calculationPlan().inputs(),
+                List.of(new CalculationStep(
+                        "volume", null, List.of("area", "thickness"), "m3", null, null)),
+                original.calculationPlan().outputReference(),
+                List.of("A terv érvénytelen."));
+        DraftQuoteSnapshot.QuoteLineSnapshot invalidCalculation = editor.apply(
+                withPlan(original, invalidPlan), List.of(
+                        new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                        new CalculationParameter("thickness", new BigDecimal("0.20"), "m",
+                                "USER_OVERRIDE", true)), true);
+        assertEquals(CalculationStatus.INVALID, invalidCalculation.calculationResult().status());
+        assertNull(invalidCalculation.requiredQuantity());
     }
 
     @Test

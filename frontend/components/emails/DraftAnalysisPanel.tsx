@@ -35,11 +35,13 @@ type Props = {
     quoteSetupStatus: QuoteSetupStatus | null;
     quoteSetupError: string | null;
     onAnalyze: () => void;
+    onCreateManualDraft: () => void;
     onSaveAdditionalNotes: () => void;
     onClientNameChange: (value: string) => void;
     onAdditionalNotesChange: (value: string) => void;
     onIncludeAdditionalNotesChange: (value: boolean) => void;
     onSetWorkDecision: (workId: string, status: CoverageStatus, lineItemId?: string) => void;
+    onApproveEstimate: (workId: string) => void;
     onAcknowledgeWarning: (warningId: string, acknowledged: boolean) => void;
     onAddCatalogLine: (
         workId: string, catalogItemId: number, unmappedId: string | null,
@@ -228,11 +230,13 @@ export function DraftAnalysisPanel({
                                        quoteSetupStatus,
                                        quoteSetupError,
                                        onAnalyze,
+                                       onCreateManualDraft,
                                        onSaveAdditionalNotes,
                                        onClientNameChange,
                                        onAdditionalNotesChange,
                                        onIncludeAdditionalNotesChange,
                                        onSetWorkDecision,
+                                       onApproveEstimate,
                                        onAcknowledgeWarning,
                                        onAddCatalogLine,
                                        onResolveClarification,
@@ -276,9 +280,14 @@ export function DraftAnalysisPanel({
                         Mira a levél és az árjegyzék alapján javasol tételeket.
                     </p>
                 </div>
-                <Button onClick={onAnalyze} disabled={busy}>
-                    {busy ? "Elemzés folyamatban…" : draftId ? "Újraelemzés" : "AI-elemzés indítása"}
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                    <Button onClick={onAnalyze} disabled={busy}>
+                        {busy ? "Folyamatban…" : draftId ? "Újraelemzés" : "AI-elemzés indítása"}
+                    </Button>
+                    <Button type="button" variant="secondary" onClick={onCreateManualDraft} disabled={busy}>
+                        {draftId ? "Új kézi ajánlat" : "Kézi ajánlat AI nélkül"}
+                    </Button>
+                </div>
             </div>
 
             {!setupReady && (
@@ -290,7 +299,7 @@ export function DraftAnalysisPanel({
                         {quoteSetupError
                             ? `A beállítások ellenőrzése nem sikerült: ${quoteSetupError}`
                             : quoteSetupStatus
-                                ? "Az előzetes AI-elemzés most is elindítható. PDF-ajánlat csak hiánytalan céges adatokkal és használható árjegyzékkel készíthető."
+                                ? "A használható árjegyzék az AI-javaslatokhoz kell. Kézi tételekkel katalógus nélkül is készíthetsz ajánlatot; a PDF-hez a céges adatok szükségesek."
                                 : "Az ajánlatkészítési beállítások ellenőrzése folyamatban…"}
                     </p>
                     {(showCompanySetupLink || showCatalogSetupLink) && (
@@ -315,8 +324,8 @@ export function DraftAnalysisPanel({
                     )}
                     {quoteSetupError && (
                         <p className="mt-1 text-xs">
-                            Az előzetes elemzés ettől függetlenül elindítható, de a PDF-előnézet és az e-mail-küldés
-                            a beállítások rendezéséig nem érhető el.
+                            Kézi ajánlatot ettől függetlenül indíthatsz. A PDF elkészítéséhez a céges adatoknak
+                            érvényesnek kell lenniük.
                         </p>
                     )}
                 </div>
@@ -400,7 +409,10 @@ export function DraftAnalysisPanel({
                          className="mt-5 scroll-mt-24 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                            <h3 className="text-sm font-semibold text-amber-950">Ajánlat ellenőrzése</h3>
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                                <h3 className="text-sm font-semibold text-amber-950">Ajánlat ellenőrzése - Mira
+                                    bizonytalan ezekben – ellenőrizd!</h3>
+                            </div>
                             <p className="mt-1 text-xs text-amber-900">
                                 {readyWorkCount} kész
                                 {" · "}
@@ -468,6 +480,11 @@ export function DraftAnalysisPanel({
                                                 chargeable: quoteLine.chargeable,
                                             }];
                                         });
+                                        const estimateLine = relatedQuoteLines.find((quoteLine) =>
+                                            quoteLine.calculationResult.status === "ESTIMATE"
+                                            && quoteLine.chargeable
+                                            && lineItems.some((candidate) =>
+                                                candidate.lineItemId === quoteLine.lineItemId));
                                         const calculationIssueDetails = Array.from(new Set(relatedQuoteLines.flatMap((line) => [
                                             ...line.calculationResult.issues.map((issue) => {
                                                 const reference = issue.reference;
@@ -490,12 +507,19 @@ export function DraftAnalysisPanel({
                                                 : work.status === "EXCLUDED"
                                                     ? "Tudatosan kihagyva"
                                                     : clarificationsAnswered
-                                                        ? work.calculationStatus === "VALID" && work.recognitionStatus === "MAPPED"
-                                                            ? "Pontosítva – ajánlati döntés szükséges"
-                                                            : null
+                                                        ? work.calculationStatus === "ESTIMATE"
+                                                            ? "Pontosítás rögzítve – a becslést külön jóvá kell hagyni"
+                                                            : work.calculationStatus === "VALID"
+                                                                ? "Pontosítva – ajánlati döntés szükséges"
+                                                                : null
+                                                        : work.recognitionStatus === "NEEDS_REVIEW"
+                                                            && work.linkedLineItemId !== null
+                                                            && work.calculationStatus === "VALID"
+                                                            ? "Az AI-javaslat felülbírálható"
                                                         : "Ellenőrzést igényel";
                                         const canConfirmWork = work.linkedLineItemId !== null
-                                            && work.recognitionStatus === "MAPPED"
+                                            && (work.recognitionStatus === "MAPPED"
+                                                || work.recognitionStatus === "NEEDS_REVIEW")
                                             && work.calculationStatus === "VALID"
                                             && (work.status === "NEEDS_REVIEW"
                                                 || (work.status === "INCLUDED" && !work.userConfirmed));
@@ -515,7 +539,8 @@ export function DraftAnalysisPanel({
                                                         )}
                                                         {relatedLineDetails.length > 0 && (
                                                             <p className="mt-1 text-xs text-slate-500">
-                                                            Ajánlati sorok: {relatedLineDetails.map((line, index) => (
+                                                                Ajánlati
+                                                                sorok: {relatedLineDetails.map((line, index) => (
                                                                 <span key={line.lineId}>
                                                                 {index > 0 ? ", " : ""}
                                                                     <a
@@ -524,46 +549,57 @@ export function DraftAnalysisPanel({
                                                                     >
                                                                 {line.name} – szerkesztés
                                                                 </a>
-                                                                {line.quantity !== null
-                                                                    ? ` · ${new Intl.NumberFormat("hu-HU", {
-                                                                        maximumFractionDigits: 2,
-                                                                    }).format(line.quantity)} ${line.unit}`
-                                                                    : ""}
-                                                                {line.chargeable && line.subtotal !== null
-                                                                    ? ` · nettó ${new Intl.NumberFormat("hu-HU", {
-                                                                        maximumFractionDigits: 0,
-                                                                    }).format(line.subtotal)} Ft`
-                                                                    : line.chargeable
-                                                                        ? " · a nettó sorösszeg még nem számítható ki"
-                                                                        : " · nem terheli az ajánlatot"}
+                                                                    {line.quantity !== null
+                                                                        ? ` · ${new Intl.NumberFormat("hu-HU", {
+                                                                            maximumFractionDigits: 2,
+                                                                        }).format(line.quantity)} ${line.unit}`
+                                                                        : ""}
+                                                                    {line.chargeable && line.subtotal !== null
+                                                                        ? ` · nettó ${new Intl.NumberFormat("hu-HU", {
+                                                                            maximumFractionDigits: 0,
+                                                                        }).format(line.subtotal)} Ft`
+                                                                        : line.chargeable
+                                                                            ? " · a nettó sorösszeg még nem számítható ki"
+                                                                            : " · nem terheli az ajánlatot"}
                                                             </span>
                                                             ))}
                                                             </p>
                                                         )}
                                                         {work.calculationStatus
                                                             && work.calculationStatus !== "VALID" && (
-                                                                <div
-                                                                    className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                                                                    <p className="font-semibold">A kalkuláció
-                                                                        ellenőrzésének oka:</p>
-                                                                    {calculationIssueDetails.length > 0 ? (
-                                                                        <ul className="mt-1 list-disc space-y-1 pl-4">
-                                                                            {calculationIssueDetails.map((detail) => (
-                                                                                <li key={detail}>{detail}</li>
-                                                                            ))}
-                                                                        </ul>
-                                                                    ) : (
-                                                                        <p className="mt-1">
-                                                                            {work.calculationStatus === "ESTIMATE"
-                                                                                ? "A becslést jóvá kell hagyni."
-                                                                                : work.calculationStatus === "NEEDS_INPUT"
-                                                                                    ? "A számításhoz szükséges adat még hiányzik."
-                                                                                    : work.calculationStatus === "INVALID"
-                                                                                        ? "A kalkuláció bemenete vagy művelete érvénytelen."
-                                                                                        : "A számítási feltételezést ellenőrizni kell."}
-                                                                        </p>
-                                                                    )}
-                                                                </div>
+                                                                <details className="mt-2 text-xs text-slate-600">
+                                                                    <summary className="cursor-pointer font-medium text-slate-700">
+                                                                        Miért?
+                                                                    </summary>
+                                                                    <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                                                                        <p className="font-semibold">A kalkuláció ellenőrzésének oka:</p>
+                                                                        {calculationIssueDetails.length > 0 ? (
+                                                                            <ul className="mt-1 list-disc space-y-1 pl-4">
+                                                                                {calculationIssueDetails.map((detail) => (
+                                                                                    <li key={detail}>{detail}</li>
+                                                                                ))}
+                                                                            </ul>
+                                                                        ) : (
+                                                                            <p className="mt-1">
+                                                                                {work.calculationStatus === "ESTIMATE"
+                                                                                    ? "A becslést jóvá kell hagyni."
+                                                                                    : work.calculationStatus === "NEEDS_INPUT"
+                                                                                        ? "A számításhoz szükséges adat még hiányzik."
+                                                                                        : work.calculationStatus === "INVALID"
+                                                                                            ? "A kalkuláció bemenete vagy művelete érvénytelen."
+                                                                                            : "A számítási feltételezést ellenőrizni kell."}
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                </details>
+                                                            )}
+                                                        {work.status !== "EXCLUDED"
+                                                            && work.calculationStatus === "ESTIMATE"
+                                                            && estimateLine && (
+                                                                <p className="mt-2 text-xs font-medium text-amber-900">
+                                                                    A becslés elfogadásával ez a munka bekerül az
+                                                                    ajánlatba.
+                                                                </p>
                                                             )}
                                                         {clarificationQuestions.length > 0 && (
                                                             <div className="mt-3 space-y-2">
@@ -759,6 +795,16 @@ export function DraftAnalysisPanel({
                                                                     </div>
                                                                 ))
                                                         ) : null}
+                                                        {work.calculationStatus === "ESTIMATE" && estimateLine && (
+                                                            <Button
+                                                                type="button"
+                                                                variant="secondary"
+                                                                disabled={busy}
+                                                                onClick={() => onApproveEstimate(work.workId)}
+                                                            >
+                                                                Jóváhagyom a becslést
+                                                            </Button>
+                                                        )}
                                                         <Button
                                                             type="button"
                                                             variant="secondary"

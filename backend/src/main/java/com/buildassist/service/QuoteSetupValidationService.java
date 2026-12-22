@@ -52,6 +52,14 @@ public class QuoteSetupValidationService {
     }
 
     @Transactional(readOnly = true)
+    public void requireCompanyProfileReady(Long userId) {
+        Readiness readiness = evaluate(userId);
+        if (!readiness.status().companyProfileComplete()) {
+            throw new QuoteSetupIncompleteException(List.of("COMPANY_PROFILE"));
+        }
+    }
+
+    @Transactional(readOnly = true)
     public List<CatalogItem> catalogItemsForAnalysis(Long userId) {
         return getUsableCatalogItems(userId);
     }

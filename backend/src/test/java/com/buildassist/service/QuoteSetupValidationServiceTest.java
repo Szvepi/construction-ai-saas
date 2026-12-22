@@ -148,6 +148,17 @@ class QuoteSetupValidationServiceTest {
     }
 
     @Test
+    void manualQuoteReadinessRequiresCompanyProfileButNotCatalog() {
+        when(companyProfileRepository.findByUserId(USER_ID))
+                .thenReturn(Optional.of(completeProfile()));
+        when(catalogItemRepository.findAllByUserId(USER_ID)).thenReturn(List.of());
+
+        service.requireCompanyProfileReady(USER_ID);
+
+        verify(catalogItemRepository).findAllByUserId(USER_ID);
+    }
+
+    @Test
     void catalogForAnalysisDoesNotRequireCompanyProfileOrPricingCompatibleUnit() {
         CatalogItem analysisCandidate = catalogItem(USER_ID, "1250", "bundle");
         when(catalogItemRepository.findAllByUserId(USER_ID)).thenReturn(List.of(analysisCandidate));

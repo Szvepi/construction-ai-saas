@@ -2,13 +2,14 @@ import {Button} from "@/components/ui/Button";
 import {QuoteSummary} from "@/components/emails/QuoteSummary";
 import type {CalculationStatus} from "@/lib/types";
 
-export type DraftAction = "analyze" | "save" | "preview" | "finalize" | null;
+export type DraftAction = "analyze" | "manual" | "save" | "preview" | "finalize" | null;
 
 type Props = {
     draftId: number | null;
     lineItemCount: number;
     hasOpenClarifications: boolean;
     hasPendingAiRecommendations: boolean;
+    hasUnapprovedEstimate: boolean;
     busyAction: DraftAction;
     isDirty: boolean;
     quoteEmailSent: boolean;
@@ -30,6 +31,7 @@ export function DraftActions({
                                  lineItemCount,
                                  hasOpenClarifications,
                                  hasPendingAiRecommendations,
+                                 hasUnapprovedEstimate,
                                  busyAction,
                                  isDirty,
                                  quoteEmailSent,
@@ -77,10 +79,16 @@ export function DraftActions({
                     {hasSendBlockers && (
                         <p role="status" className="text-xs font-medium text-amber-800">
                             {hasOpenClarifications && hasPendingAiRecommendations
-                                ? "Pontosítások és AI-javaslatok rendezése szükséges a küldéshez."
+                                ? "Pontosítások és AI-javaslatok várnak ellenőrzésre; kézi ajánlatra váltva ezeket nem kell megoldanod."
                                 : hasOpenClarifications
-                                    ? "Válaszolj a nyitott pontosításokra a küldéshez."
-                                    : "Rendezd az AI-javaslatokat a küldéshez."}
+                                    ? "Nyitott pontosítás maradt; kézi ajánlatra váltva nem kell megválaszolnod."
+                                    : "Ellenőrizetlen AI-javaslat maradt; kézi ajánlatra váltva nem kell felvenned vagy törölnöd."}
+                        </p>
+                    )}
+                    {hasUnapprovedEstimate && (
+                        <p role="status" className="text-xs font-medium text-amber-800">
+                            A becslést jóváhagyhatod vagy eltávolíthatod; ha az AI-javaslatot nem szeretnéd használni,
+                            indíts kézi ajánlatot.
                         </p>
                     )}
                 </div>
@@ -94,8 +102,7 @@ export function DraftActions({
                             id="pdf-preview-button"
                             variant="secondary"
                             onClick={onPreview}
-                            disabled={!draftId || lineItemCount === 0 || busy || !taxConfigurationValid
-                                || hasOpenClarifications || hasPendingAiRecommendations}
+                            disabled={!draftId || lineItemCount === 0 || busy || !taxConfigurationValid}
                             className="w-full sm:w-auto"
                         >
                             {busyAction === "preview" ? "PDF készül…" : "PDF-előnézet"}
@@ -104,8 +111,7 @@ export function DraftActions({
                             id="quote-email-send-button"
                             variant="secondary"
                             onClick={onSendQuoteEmail}
-                            disabled={!draftId || busy || quoteEmailSent || !taxConfigurationValid
-                                || hasOpenClarifications || hasPendingAiRecommendations}
+                            disabled={!draftId || busy || quoteEmailSent || !taxConfigurationValid}
                             className="w-full sm:w-auto"
                         >
                             {busyAction === "finalize"

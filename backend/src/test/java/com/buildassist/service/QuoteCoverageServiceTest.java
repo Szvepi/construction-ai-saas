@@ -156,6 +156,40 @@ class QuoteCoverageServiceTest {
     }
 
     @Test
+    void explicitInclusionOverridesSoftAiRecognitionReviewForAValidLinkedLine() {
+        DraftQuoteSnapshot.QuoteWorkSnapshot aiReviewedWork = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "work-a", "Konnektor szerelése", InputSource.CUSTOMER_EMAIL,
+                null, null, SettlementMode.MATERIAL_AND_LABOR,
+                WorkRecognitionStatus.NEEDS_REVIEW, null, "20 konnektor szerelése.",
+                "Az AI besorolása felülbírálható.", true,
+                List.of(), List.of(), List.of(), List.of());
+        DraftQuoteSnapshot snapshot = snapshot(
+                List.of(aiReviewedWork),
+                List.of(line("line-a", "work-a", 20, CalculationStatus.VALID)));
+
+        assertEquals(CoverageStatus.NEEDS_REVIEW,
+                service.evaluate(snapshot, List.of()).getFirst().status());
+
+        List<CoverageDecision> decisions = service.setDecision(
+                List.of(), "work-a", CoverageStatus.INCLUDED, "line-a", snapshot);
+        CoverageWorkItem included = service.evaluate(snapshot, decisions).getFirst();
+
+        assertEquals(CoverageStatus.INCLUDED, included.status());
+        assertTrue(included.userConfirmed());
+        assertEquals("line-a", included.linkedLineItemId());
+    }
+
+    @Test
+    void explicitInclusionDoesNotOverrideInvalidCalculation() {
+        DraftQuoteSnapshot snapshot = snapshot(
+                List.of(work("work-invalid", "Festési felület", 40)),
+                List.of(line("line-invalid", "work-invalid", 40, CalculationStatus.INVALID)));
+
+        assertThrows(IllegalArgumentException.class, () -> service.setDecision(
+                List.of(), "work-invalid", CoverageStatus.INCLUDED, "line-invalid", snapshot));
+    }
+
+    @Test
     void flagsCombinedAndSeparateComponentDoubleChargeButAllowsSameCatalogAcrossWorks() {
         DraftQuoteSnapshot.QuoteLineSnapshot labor = line(
                 "line-labor-separate", "work-a", 20, CalculationStatus.VALID);

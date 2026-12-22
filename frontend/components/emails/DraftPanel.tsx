@@ -94,6 +94,7 @@ export function DraftPanel({
     const [confirmationIssues, setConfirmationIssues] = useState<string[] | null>(null);
     const [confirmationFingerprint, setConfirmationFingerprint] = useState<string | null>(null);
     const [analysisConfirmationOpen, setAnalysisConfirmationOpen] = useState(false);
+    const [manualDraftConfirmationOpen, setManualDraftConfirmationOpen] = useState(false);
     const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
     const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
     const [body, setBody] = useState("");
@@ -166,7 +167,8 @@ export function DraftPanel({
         const hasVisibleQuoteLine = quoteSnapshot?.lineItems.some((line) =>
             line.workId === work.workId && displayedQuoteLineIds.has(line.lineItemId)) ?? false;
         const canConfirmWork = work.linkedLineItemId !== null
-            && work.recognitionStatus === "MAPPED"
+            && (work.recognitionStatus === "MAPPED"
+                || work.recognitionStatus === "NEEDS_REVIEW")
             && work.calculationStatus === "VALID"
             && (work.status === "NEEDS_REVIEW"
                 || (work.status === "INCLUDED" && !work.userConfirmed));
@@ -203,13 +205,8 @@ export function DraftPanel({
         const quoteReady = Boolean(
             draftId
             && lineItems.length > 0
-            && netQuotePrice !== null
-            && taxConfigurationValid
-            && analysisFresh
-            && unresolvedWorkCount === 0
-            && openClarificationCount === 0
-            && !hasPendingAiRecommendations
-            && unacknowledgedWarningCount === 0,
+            && calculationStatus === "VALID"
+            && taxConfigurationValid,
         );
 
         onProgressChange?.({
@@ -228,6 +225,7 @@ export function DraftPanel({
         coverageItems,
         coverageItemsForReview,
         coverageWarnings,
+        calculationStatus,
         draftId,
         hasPendingAiRecommendations,
         quoteEmailSent,
@@ -345,6 +343,7 @@ export function DraftPanel({
             setLineItems([]);
             setSavedSnapshot(snapshot(emptyFields));
         }
+        setManualDraftConfirmationOpen(false);
         setError(null);
         setSaveSuccess(null);
         setSavedCoverageDecisionId(null);
@@ -392,6 +391,8 @@ export function DraftPanel({
             : null;
     }, [displayedVatAmount, grossTotal, isDirty, taxRegime, total]);
     const hasOpenClarifications = openClarificationCount > 0;
+    const hasUnapprovedEstimate = Boolean(quoteSnapshot?.lineItems.some((line) =>
+        line.calculationResult.status === "ESTIMATE" && !excludedWorkIds.has(line.workId)));
     const isQuoteRequest = email?.category === "QUOTE_REQUEST";
 
     async function analyze() {
@@ -448,6 +449,41 @@ export function DraftPanel({
         }
     }
 
+    function requestManualDraft() {
+        if (draftId) {
+            setManualDraftConfirmationOpen(true);
+            return;
+        }
+        void createManualDraft();
+    }
+
+    async function createManualDraft() {
+        setManualDraftConfirmationOpen(false);
+        setBusyAction("manual");
+        setError(null);
+        setSaveSuccess(null);
+        try {
+            const data = await apiFetch<GenerateDraftResponse>(`/api/drafts/manual/${emailId}`, {
+                method: "POST",
+                body: {
+                    clientName: clientName || email?.fromAddress || "Érdeklődő",
+                    additionalNotes,
+                },
+            });
+            setDraftId(data.draftId);
+            setBody("");
+            setPdfUrl(null);
+            invalidatePreview();
+            applySavedDraft(data);
+            setAnalysisFresh(data.analysisFresh ?? true);
+            setSaveSuccess("Üres kézi ajánlat indult. Add hozzá a tételeket és az árakat.");
+        } catch (err) {
+            setError(err instanceof ApiError ? err.message : "A kézi ajánlat létrehozása sikertelen.");
+        } finally {
+            setBusyAction(null);
+        }
+    }
+
     function buildPayload(items = lineItems) {
         return {
             clientName: clientName || email?.fromAddress || "Érdeklődő",
@@ -493,9 +529,9 @@ export function DraftPanel({
         setSavedSnapshot(snapshot(fields));
     }
 
-    async function save(): Promise<GenerateDraftResponse | null> {
+    async function save(items = lineItems): Promise<GenerateDraftResponse | null> {
         if (!draftId) return null;
-        const payload = buildPayload();
+        const payload = buildPayload(items);
         setBusyAction("save");
         setError(null);
         setSaveSuccess(null);
@@ -723,6 +759,33 @@ export function DraftPanel({
             : item));
     }
 
+    async function approveWorkEstimate(workId: string) {
+        if (!draftId || busyAction !== null) return;
+        const estimateLines = (quoteSnapshot?.lineItems ?? []).filter((line) =>
+            line.workId === workId
+            && line.chargeable
+            && line.calculationResult.status === "ESTIMATE");
+        const estimateLineIds = new Set(estimateLines.map((line) => line.lineItemId));
+        const lineToInclude = estimateLines[0];
+        if (!lineToInclude) return;
+
+        const updatedItems = lineItems.map((item) => {
+            if (!item.lineItemId || !estimateLineIds.has(item.lineItemId)) return item;
+            return {
+                ...item,
+                assumptionsApproved: true,
+                calculationParameters: (item.calculationParameters ?? []).map((parameter) =>
+                    parameter.source === "AI_ASSUMPTION" && parameter.value !== null && !parameter.rejected
+                        ? {...parameter, approved: true}
+                        : parameter),
+            };
+        });
+        invalidatePreview();
+        const saved = await saveCoverageDecision(
+            workId, "INCLUDED", lineToInclude.lineItemId, updatedItems);
+        if (saved) setSaveSuccess("A becslést jóváhagytad, a munka bekerült az ajánlatba.");
+    }
+
     function approveAllAssumptions() {
         invalidatePreview();
         setLineItems((current) => current.map((item) => {
@@ -747,8 +810,8 @@ export function DraftPanel({
         status: CoverageStatus,
         lineItemId?: string,
         items = lineItems,
-    ) {
-        if (!draftId || busyAction !== null) return;
+    ): Promise<boolean> {
+        if (!draftId || busyAction !== null) return false;
         setBusyAction("save");
         setError(null);
         setSaveSuccess(null);
@@ -765,9 +828,11 @@ export function DraftPanel({
             });
             applySavedDraft(data);
             setSavedCoverageDecisionId(issueId);
+            return true;
         } catch (err) {
             setVersionConflict(err instanceof ApiError && err.status === 409);
             setError(err instanceof ApiError ? err.message : "Az ellenőrzési döntés mentése sikertelen");
+            return false;
         } finally {
             setBusyAction(null);
         }
@@ -1052,6 +1117,7 @@ export function DraftPanel({
                     )}
                     <span>
                         {busyAction === "analyze" && "Mira elemzi a levelet és összeállítja a javasolt tételeket…"}
+                        {busyAction === "manual" && "A kézi ajánlat előkészítése folyamatban…"}
                         {busyAction === "save" && "Az ajánlat módosításainak mentése folyamatban…"}
                         {busyAction === "preview" && "A PDF-előnézet készítése folyamatban…"}
                         {busyAction === "finalize" && "Az ajánlat e-mailben történő elküldése folyamatban…"}
@@ -1083,6 +1149,7 @@ export function DraftPanel({
                 quoteSetupError={quoteSetupError}
                 busy={busyAction !== null}
                 onAnalyze={analyze}
+                onCreateManualDraft={requestManualDraft}
                 onSaveAdditionalNotes={saveAdditionalNotes}
                 onClientNameChange={(value) => {
                     invalidatePreview();
@@ -1100,6 +1167,9 @@ export function DraftPanel({
                 }}
                 onSetWorkDecision={(workId, status, lineItemId) => {
                     void saveCoverageDecision(workId, status, lineItemId);
+                }}
+                onApproveEstimate={(workId) => {
+                    void approveWorkEstimate(workId);
                 }}
                 onAcknowledgeWarning={(warningId, acknowledged) => {
                     void saveCoverageDecision(
@@ -1132,6 +1202,7 @@ export function DraftPanel({
                         lineItemCount={lineItems.length}
                         hasOpenClarifications={hasOpenClarifications}
                         hasPendingAiRecommendations={hasPendingAiRecommendations}
+                        hasUnapprovedEstimate={hasUnapprovedEstimate}
                         busyAction={busyAction}
                         isDirty={isDirty}
                         quoteEmailSent={quoteEmailSent}
@@ -1157,6 +1228,16 @@ export function DraftPanel({
                     confirmLabel="Folytatás az új elemzéssel"
                     onCancel={() => setAnalysisConfirmationOpen(false)}
                     onConfirm={() => void runAnalysis()}
+                />
+            )}
+
+            {manualDraftConfirmationOpen && (
+                <ConfirmationDialog
+                    title="Új kézi ajánlat indítása?"
+                    description="Egy üres, AI-javaslatoktól független ajánlat indul. A jelenlegi mentett ajánlat megmarad, de a nem mentett módosítások nem kerülnek át."
+                    confirmLabel="Kézi ajánlat indítása"
+                    onCancel={() => setManualDraftConfirmationOpen(false)}
+                    onConfirm={() => void createManualDraft()}
                 />
             )}
 

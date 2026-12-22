@@ -132,6 +132,9 @@ public final class DraftDtos {
     public record AnalyzeRequest(String additionalNotes) {
     }
 
+    public record ManualDraftRequest(String clientName, String additionalNotes) {
+    }
+
     public record SaveAdditionalNotesRequest(String additionalNotes) {
     }
 

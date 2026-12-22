@@ -417,7 +417,8 @@ public class QuoteCoverageService {
                 return decision.status();
             }
             if (decision.status() == CoverageStatus.INCLUDED) {
-                if (work.recognitionStatus() != WorkRecognitionStatus.MAPPED
+                if ((work.recognitionStatus() != WorkRecognitionStatus.MAPPED
+                        && work.recognitionStatus() != WorkRecognitionStatus.NEEDS_REVIEW)
                         || relatedLines.stream().anyMatch(line ->
                         line.calculationResult().status() != CalculationStatus.VALID)
                         || linkedIds.isEmpty()) {

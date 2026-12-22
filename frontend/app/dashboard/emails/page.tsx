@@ -180,7 +180,7 @@ export default function DashboardPage() {
         setManualError(null);
         setCreatingManual(true);
         try {
-            const created = await apiFetch<{id: number}>("/api/emails/manual", {
+            const created = await apiFetch<{ id: number }>("/api/emails/manual", {
                 method: "POST",
                 body: {
                     subject: manualSubject,
@@ -206,11 +206,12 @@ export default function DashboardPage() {
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Ajánlatkészítés</h1>
-                        <p className="mt-1 text-sm text-slate-500">Rögzítsd a munka részleteit, vagy kezeld a beérkező ajánlatkéréseket.</p>
+                        <p className="mt-1 text-sm text-slate-500">Rögzítsd a munka részleteit, vagy kezeld a beérkező
+                            ajánlatkéréseket.</p>
                     </div>
                     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                         <Button onClick={() => setShowManualForm((open) => !open)} className="w-full sm:w-auto">
-                            Új munka
+                            Új ajánlatkészítés
                         </Button>
                         {gmailEnabled && <Button
                             variant="secondary"
@@ -227,7 +228,8 @@ export default function DashboardPage() {
                           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                         <div>
                             <h2 className="font-semibold text-slate-900">Új munka rögzítése</h2>
-                            <p className="mt-1 text-sm text-slate-600">Írd le az elvégzendő munkát; az ügyfél e-mail-címét később, küldés előtt is megadhatod.</p>
+                            <p className="mt-1 text-sm text-slate-600">Írd le az elvégzendő munkát; az ügyfél
+                                e-mail-címét később, küldés előtt is megadhatod.</p>
                         </div>
                         <label className="block text-sm font-medium text-slate-700">
                             Munka címe (nem kötelező)
@@ -237,19 +239,27 @@ export default function DashboardPage() {
                         </label>
                         <label className="block text-sm font-medium text-slate-700">
                             Ügyfél e-mail-címe (nem kötelező)
-                            <input type="email" value={manualRecipient} onChange={(event) => setManualRecipient(event.target.value)}
+                            <input type="email" value={manualRecipient}
+                                   onChange={(event) => setManualRecipient(event.target.value)}
                                    maxLength={255}
                                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
                         </label>
                         <label className="block text-sm font-medium text-slate-700">
                             Munka leírása
-                            <textarea required value={manualText} onChange={(event) => setManualText(event.target.value)}
+                            <textarea required value={manualText}
+                                      onChange={(event) => setManualText(event.target.value)}
                                       maxLength={50000} rows={8}
                                       className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5"/>
+                            <span className="mt-1 block text-sm font-normal text-slate-600">
+                                Minél részletesebben írod le az elvégzendő munkát, annál pontosabb árajánlatot
+                                tudunk készíteni. Ha tudod, add meg a mennyiségeket és a mértékegységeket is
+                                (például 20 m² burkolás, 3 ajtó festése).
+                            </span>
                         </label>
                         {manualError && <p role="alert" className="text-sm text-rose-700">{manualError}</p>}
                         <div className="flex justify-end gap-2">
-                            <Button type="button" variant="secondary" onClick={() => setShowManualForm(false)}>Mégse</Button>
+                            <Button type="button" variant="secondary"
+                                    onClick={() => setShowManualForm(false)}>Mégse</Button>
                             <Button type="submit" disabled={creatingManual || !manualText.trim()}>
                                 {creatingManual ? "Mentés…" : "Munka mentése"}
                             </Button>
