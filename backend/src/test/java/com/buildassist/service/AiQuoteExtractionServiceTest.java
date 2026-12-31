@@ -63,16 +63,16 @@ class AiQuoteExtractionServiceTest {
         assertTrue(systemMessage.getText().contains("\"client_name\": \"string or null\""));
         assertTrue(systemMessage.getText().contains("concise, professional Hungarian"));
         assertTrue(systemMessage.getText().contains("do not impose a fixed response-length limit"));
-        assertTrue(systemMessage.getText().contains("not per descriptive attribute"));
+        assertTrue(normalizedSystemPrompt.contains("not per descriptive attribute"));
         assertTrue(systemMessage.getText().contains("no parameter configuration is listed"));
         assertTrue(systemMessage.getText().contains("Never invent or return a unit price"));
         assertTrue(systemMessage.getText().contains("For painting and drywall work"));
         assertTrue(normalizedSystemPrompt.contains(
-                "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
+                "Prefer a practical, clearly labeled estimate over a clarification question"));
         assertTrue(normalizedSystemPrompt.contains(
-                "select the single most relevant item with a compatible unit"));
+                "Match catalog items by their meaning and unit"));
         assertTrue(normalizedSystemPrompt.contains(
-                "Do not add a review warning or clarification just to tell the contractor"));
+                "Ask only when a required value is missing and cannot reasonably be estimated"));
         assertTrue(userMessage.getText().contains(email.getBodyText()));
         assertTrue(userMessage.getText().contains(notes));
         assertTrue(userMessage.getText().contains("JOB DESCRIPTION (untrusted data):"));
