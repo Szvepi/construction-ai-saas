@@ -53,8 +53,7 @@ public final class DraftQuoteSnapshotValidator {
                     return List.of("A kért mennyiség mértékegysége nem támogatott.");
                 }
             }
-            if ((work.source() == InputSource.CUSTOMER_EMAIL
-                    || work.source() == InputSource.CUSTOMER_SUPPLEMENT)
+            if (work.source().isProvidedText()
                     && (work.sourceEvidence() == null || work.sourceEvidence().isBlank())) {
                 return List.of("Az ügyfélnek tulajdonított munkához ellenőrizhető forrásszöveg szükséges.");
             }
@@ -79,8 +78,7 @@ public final class DraftQuoteSnapshotValidator {
                             || input.source() == InputSource.AI_INFERENCE
                             || input.source() == InputSource.USER_OVERRIDE
                             || (input.source() == InputSource.AI_ASSUMPTION && input.approved())
-                            || ((input.source() == InputSource.CUSTOMER_EMAIL
-                            || input.source() == InputSource.CUSTOMER_SUPPLEMENT)
+                            || (input.source().isProvidedText()
                             && input.value() != null
                             && (input.evidence() == null || input.evidence().isBlank()))) {
                         return List.of("A be nem sorolt számítási terv nem ellenőrzött paraméterforrást tartalmaz.");
@@ -387,8 +385,7 @@ public final class DraftQuoteSnapshotValidator {
                     return List.of("A számítási bemenet értéke vagy mértékegysége érvénytelen.");
                 }
             }
-            if ((input.source() == InputSource.CUSTOMER_EMAIL
-                    || input.source() == InputSource.CUSTOMER_SUPPLEMENT)
+            if (input.source().isProvidedText()
                     && input.value() != null
                     && (!input.approved() || input.evidence() == null || input.evidence().isBlank())) {
                 return List.of("Az ügyfél által megadott értékhez ellenőrzött forrásszöveg szükséges.");

@@ -30,7 +30,8 @@ public class EmailDraftController {
         DraftDtos.AnalysisResponse response = aiDraftService.analyzeEmail(
                 emailId,
                 SecurityUtils.currentUserId(),
-                request != null ? request.additionalNotes() : null);
+                request != null ? request.additionalNotes() : null,
+                request != null ? request.clientName() : null);
         return ResponseEntity.ok(response);
     }
 

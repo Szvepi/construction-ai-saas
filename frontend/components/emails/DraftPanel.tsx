@@ -380,7 +380,7 @@ export function DraftPanel({
         try {
             const data = await apiFetch<AnalysisResponse>(`/api/drafts/analyze/${emailId}`, {
                 method: "POST",
-                body: {additionalNotes},
+                body: {additionalNotes, clientName: clientName.trim() || undefined},
             });
             const items = normalizeLineItems(data.lineItems);
             const fields: DraftFields = {

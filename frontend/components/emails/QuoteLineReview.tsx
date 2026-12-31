@@ -3,7 +3,6 @@ import {Button} from "@/components/ui/Button";
 import {parameterLabel} from "@/lib/quoteParameters";
 import type {
     ClarificationAction,
-    CoverageStatus,
     CoverageWarning,
     CoverageWorkItem,
     DraftLineItem,
@@ -24,8 +23,6 @@ type Props = {
     warnings: CoverageWarning[];
     settlementModeOverride: SettlementMode | undefined;
     busy: boolean;
-    onSetWorkDecision: (workId: string, status: CoverageStatus, lineItemId?: string) => void;
-    onApproveEstimate: (workId: string) => void;
     onAcknowledgeWarning: (warningId: string, acknowledged: boolean) => void;
     onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
     onUpdateSettlementMode: (workId: string, mode: SettlementMode, warningId: string) => void;
@@ -75,8 +72,6 @@ export function QuoteLineReview({
                                     warnings,
                                     settlementModeOverride,
                                     busy,
-                                    onSetWorkDecision,
-                                    onApproveEstimate,
                                     onAcknowledgeWarning,
                                     onUpdateParameter,
                                     onUpdateSettlementMode,
@@ -101,23 +96,9 @@ export function QuoteLineReview({
         snapshot.lineItems.some((snapshotLine) =>
             snapshotLine.lineItemId === candidate.lineItemId && snapshotLine.workId === work.workId));
     const isPrimaryLineForWork = primaryLineItem?.lineItemId === line.lineItemId;
-    const firstEstimateLine = allLineItems.find((candidate) =>
-        snapshot.lineItems.some((snapshotLine) =>
-            snapshotLine.lineItemId === candidate.lineItemId && snapshotLine.workId === work.workId
-            && snapshotLine.calculationResult.status === "ESTIMATE"));
-    const isEstimateLine = firstEstimateLine?.lineItemId === line.lineItemId;
     const autoApprovedManualLine = !coverageItem && item.userOverrideLine
         && line.calculationResult.status === "VALID";
     const workStatus = coverageItem?.status ?? (autoApprovedManualLine ? "INCLUDED" : "NEEDS_REVIEW");
-    const linkedLineIds = [
-        coverageItem?.linkedLineItemId,
-        ...(coverageItem?.linkedLineItemIds ?? []),
-    ].filter((lineId): lineId is string => lineId !== null && lineId !== undefined);
-    const canConfirmWork = isPrimaryLineForWork
-        && linkedLineIds.includes(line.lineItemId)
-        && (work.recognitionStatus === "MAPPED" || work.recognitionStatus === "NEEDS_REVIEW")
-        && line.calculationResult.status === "VALID"
-        && (workStatus === "NEEDS_REVIEW" || (workStatus === "INCLUDED" && !coverageItem?.userConfirmed));
     const showOriginalRequest = work.originalRequest.trim().toLocaleLowerCase("hu-HU")
         !== item.name.trim().toLocaleLowerCase("hu-HU")
         && work.originalRequest.trim().toLocaleLowerCase("hu-HU")
@@ -126,16 +107,6 @@ export function QuoteLineReview({
     const showWorkExplanation = workExplanation.length > 0
         && workExplanation !== work.originalRequest.trim()
         && workExplanation !== line.explanation?.trim();
-    const statusLabel = workStatus === "INCLUDED"
-        ? coverageItem?.userConfirmed || autoApprovedManualLine ? "Jóváhagyva" : "Ellenőrzésre vár"
-        : workStatus === "EXCLUDED" ? "Kihagyva"
-            : line.calculationResult.status === "ESTIMATE" ? "Becslés ellenőrizendő"
-                : workStatus === "MISSING" ? "Hiányzó adat" : "Jóváhagyásra vár";
-    const statusClassName = workStatus === "EXCLUDED"
-        ? "bg-slate-100 text-slate-700"
-        : workStatus === "INCLUDED" && (coverageItem?.userConfirmed || autoApprovedManualLine)
-            ? "bg-emerald-50 text-emerald-800"
-            : "bg-amber-100 text-amber-900";
     const isApproved = workStatus === "INCLUDED"
         && Boolean(coverageItem?.userConfirmed || autoApprovedManualLine);
     const calculationIssues = Array.from(new Set([
@@ -149,9 +120,6 @@ export function QuoteLineReview({
         <details open={!isApproved} className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <summary className="cursor-pointer text-sm font-medium text-slate-800">
                 <span>Munka leírása és értelmezése</span>
-                <span className={`ml-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClassName}`}>
-                    {statusLabel}
-                </span>
             </summary>
             <div className="mt-3">
                 {(showOriginalRequest || showWorkExplanation) && (
@@ -274,36 +242,6 @@ export function QuoteLineReview({
 
                 {questions.map((question) => renderClarification(question, snapshot, work.workId))}
 
-                {(isPrimaryLineForWork || isEstimateLine) && workStatus !== "EXCLUDED" && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                        {(canConfirmWork || isEstimateLine) && (
-                            <Button type="button" variant="secondary" disabled={busy}
-                                    onClick={() => line.calculationResult.status === "ESTIMATE"
-                                        ? onApproveEstimate(work.workId)
-                                        : onSetWorkDecision(work.workId, "INCLUDED", line.lineItemId)}>
-                                {line.calculationResult.status === "ESTIMATE" ? "Becslés jóváhagyása" : "Jóváhagyom"}
-                            </Button>
-                        )}
-                        {isPrimaryLineForWork && (
-                            <Button type="button" variant="ghost" disabled={busy}
-                                    onClick={() => onSetWorkDecision(work.workId, "EXCLUDED")}>
-                                Kihagyom
-                            </Button>
-                        )}
-                        {isPrimaryLineForWork && workStatus === "INCLUDED" && coverageItem?.userConfirmed && (
-                            <Button type="button" variant="ghost" disabled={busy}
-                                    onClick={() => onSetWorkDecision(work.workId, "NEEDS_REVIEW")}>
-                                Ellenőrzés újranyitása
-                            </Button>
-                        )}
-                    </div>
-                )}
-                {isPrimaryLineForWork && workStatus === "EXCLUDED" && (
-                    <Button type="button" variant="ghost" className="mt-2" disabled={busy}
-                            onClick={() => onSetWorkDecision(work.workId, "NEEDS_REVIEW")}>
-                        Döntés visszavonása
-                    </Button>
-                )}
             </div>
         </details>
     );

@@ -444,12 +444,15 @@ public final class AiQuoteSnapshotBuilder {
         }
 
         PlanPreparation prepared = preparePlan(
-                proposal.calculationPlan(), config, workMissingParameters,
+                proposal.calculationPlan(), config,
+                referencedWorkMissingParameters(proposal,
+                        workMissingParameters, catalogItem.getItemType() == CatalogItemType.MATERIAL),
                 emailBody, additionalNotes, reviewReasons);
         CalculationPlan plan = prepared.plan();
         CalculationResult calculation = prepared.result();
         if (calculation == null) {
             try {
+                plan = requestedAreaMaterialFallback(work, catalogItem, config, plan);
                 if (catalogItem.getItemType() == CatalogItemType.MATERIAL
                         && work.settlementMode == SettlementMode.MATERIAL_AND_LABOR
                         && config.materialAllowancePercent() != null
@@ -656,6 +659,136 @@ public final class AiQuoteSnapshotBuilder {
         return lineBuild;
     }
 
+    private List<AiQuoteDtos.MissingParameter> referencedWorkMissingParameters(
+            AiQuoteDtos.LineProposal proposal,
+            List<AiQuoteDtos.MissingParameter> workMissingParameters,
+            boolean materialLine) {
+        if (proposal == null || proposal.calculationPlan() == null) {
+            return List.of();
+        }
+        Set<String> referencedInputs = new HashSet<>();
+        AiQuoteDtos.PlanProposal plan = proposal.calculationPlan();
+        if (plan.outputReference() != null) {
+            referencedInputs.add(plan.outputReference());
+        }
+        for (AiQuoteDtos.StepProposal step : plan.steps()) {
+            if (step != null && step.operands() != null) {
+                referencedInputs.addAll(step.operands());
+            }
+        }
+        if (proposal.procurementOutputReference() != null) {
+            referencedInputs.add(proposal.procurementOutputReference());
+        }
+        if (proposal.procurementPackageCountReference() != null) {
+            referencedInputs.add(proposal.procurementPackageCountReference());
+        }
+        return workMissingParameters.stream()
+                .filter(Objects::nonNull)
+                .filter(missing -> missing.id() != null
+                        && (referencedInputs.contains(missing.id())
+                        || materialLine && isLayerParameter(missing.id())))
+                .toList();
+    }
+
+    private CalculationPlan requestedAreaMaterialFallback(
+            WorkBuild work,
+            CatalogItem catalogItem,
+            CatalogCalculationConfig config,
+            CalculationPlan plan) {
+        if (plan == null || !plan.steps().isEmpty()
+                || plan.outputReference() == null || !plan.outputReference().isBlank()
+                || catalogItem.getItemType() != CatalogItemType.MATERIAL
+                || work.requestedQuantity == null
+                || work.requestedQuantity.unit() != QuantityUnit.SQUARE_METER
+                || !work.source.isProvidedText()
+                || !calculationAllowed(config, CalculationOperation.DIVIDE)) {
+            return plan;
+        }
+        try {
+            if (QuantityUnit.fromCode(catalogItem.getUnit()) != QuantityUnit.LITER) {
+                return plan;
+            }
+        } catch (IllegalArgumentException exception) {
+            return plan;
+        }
+
+        CatalogParameterDefault configuredCoverage = config.defaultParameters().get("coverage");
+        CalculationInput coverage = plan.inputs().stream()
+                .filter(input -> "coverage".equals(input.id()))
+                .findFirst().orElse(null);
+        if (configuredCoverage == null || configuredCoverage.value() == null
+                || configuredCoverage.value().signum() <= 0
+                || !QuantityUnit.SQUARE_METER_PER_LITER.code().equals(configuredCoverage.unit())
+                || coverage == null || coverage.value() == null || !coverage.approved()
+                || coverage.source() != configuredCoverage.source()
+                || coverage.value().compareTo(configuredCoverage.value()) != 0
+                || !Objects.equals(coverage.unit(), configuredCoverage.unit())) {
+            return plan;
+        }
+
+        List<CalculationInput> layerInputs = plan.inputs().stream()
+                .filter(input -> isLayerParameter(input.id()))
+                .toList();
+        if (layerInputs.size() > 1) {
+            return plan;
+        }
+        CalculationInput layers = layerInputs.isEmpty() ? null : layerInputs.getFirst();
+        if (layers != null) {
+            if (layers.value() == null || layers.value().signum() <= 0
+                    || !calculationAllowed(config, CalculationOperation.MULTIPLY)) {
+                return plan;
+            }
+            try {
+                if (QuantityUnit.fromCode(layers.unit()) != QuantityUnit.EACH) {
+                    return plan;
+                }
+            } catch (IllegalArgumentException exception) {
+                return plan;
+            }
+        }
+
+        String areaInputId = "miraCustomerArea";
+        String coatedAreaStepId = "miraCoatedArea";
+        String materialStepId = "miraRequiredMaterial";
+        Set<String> existingIds = new HashSet<>();
+        plan.inputs().forEach(input -> existingIds.add(input.id()));
+        plan.steps().forEach(step -> existingIds.add(step.id()));
+        if (existingIds.contains(areaInputId) || existingIds.contains(coatedAreaStepId)
+                || existingIds.contains(materialStepId)) {
+            return plan;
+        }
+
+        List<CalculationInput> inputs = new ArrayList<>(plan.inputs());
+        inputs.add(new CalculationInput(
+                areaInputId, work.requestedQuantity.value(), "m2", work.source, true,
+                safeText(work.sourceEvidence)));
+        List<CalculationStep> steps = new ArrayList<>();
+        String areaReference = areaInputId;
+        if (layers != null) {
+            steps.add(new CalculationStep(
+                    coatedAreaStepId, CalculationOperation.MULTIPLY,
+                    List.of(areaInputId, layers.id()), "m2", null, null));
+            areaReference = coatedAreaStepId;
+        }
+        steps.add(new CalculationStep(
+                materialStepId, CalculationOperation.DIVIDE,
+                List.of(areaReference, coverage.id()), "l", null, null));
+        return new CalculationPlan(inputs, steps, materialStepId, plan.reviewReasons());
+    }
+
+    private boolean calculationAllowed(CatalogCalculationConfig config, CalculationOperation operation) {
+        return config.allowedCalculations().isEmpty() || config.allowedCalculations().contains(operation);
+    }
+
+    private boolean isLayerParameter(String id) {
+        if (id == null) {
+            return false;
+        }
+        String normalized = normalizeHungarian(id);
+        return (normalized.contains("layer") || normalized.contains("coat") || normalized.contains("reteg"))
+                && !normalized.contains("thickness") && !normalized.contains("vastagsag");
+    }
+
     private PlanPreparation preparePlan(
             AiQuoteDtos.PlanProposal proposal,
             CatalogCalculationConfig config,
@@ -718,8 +851,7 @@ public final class AiQuoteSnapshotBuilder {
                 reviewReasons.add("Az AI nem jogosult felhasználói felülírást állítani.");
                 continue;
             }
-            if (claimedSource == InputSource.CUSTOMER_EMAIL
-                    || claimedSource == InputSource.CUSTOMER_SUPPLEMENT) {
+            if (claimedSource != null && claimedSource.isProvidedText()) {
                 if (input.value() != null && !verifiedNumericEvidence(
                         claimedSource, input.evidence(), input.value(), inputUnit,
                         emailBody, additionalNotes)) {
@@ -867,8 +999,7 @@ public final class AiQuoteSnapshotBuilder {
                 .filter(Objects::nonNull)
                 .filter(input -> {
                     InputSource source = parseSource(input.source());
-                    return source == InputSource.CUSTOMER_EMAIL
-                            || source == InputSource.CUSTOMER_SUPPLEMENT;
+                    return source != null && source.isProvidedText();
                 })
                 .filter(input -> input.value() != null && verifiedNumericEvidence(
                         parseSource(input.source()), input.evidence(), input.value(), input.unit(),
@@ -1036,8 +1167,7 @@ public final class AiQuoteSnapshotBuilder {
                 if (candidate.value().signum() < 0) {
                     throw new IllegalArgumentException("A kért mennyiség nem lehet negatív.");
                 }
-                if ((source.source() == InputSource.CUSTOMER_EMAIL
-                        || source.source() == InputSource.CUSTOMER_SUPPLEMENT)
+                if (source.source().isProvidedText()
                         && verifiedNumericEvidence(source.source(), source.evidence(), candidate.value(),
                         requestedUnit, emailBody, additionalNotes)) {
                     requestedQuantity = candidate;
@@ -1085,8 +1215,8 @@ public final class AiQuoteSnapshotBuilder {
             }
             String inputUnit = canonicalizeSupportedUnit(input.unit());
             InputSource source = parseSource(input.source());
-            if (source == InputSource.CUSTOMER_EMAIL || source == InputSource.CUSTOMER_SUPPLEMENT) {
-                String evidenceSource = source == InputSource.CUSTOMER_EMAIL ? emailBody : additionalNotes;
+            if (source != null && source.isProvidedText()) {
+                String evidenceSource = source.isCustomerDescription() ? emailBody : additionalNotes;
                 if (input.value() == null || safeText(input.evidence()) == null
                         || !containsEvidence(evidenceSource, input.evidence())
                         || !verifiedNumericEvidence(source, input.evidence(), input.value(), inputUnit,
@@ -1130,14 +1260,14 @@ public final class AiQuoteSnapshotBuilder {
     private SourceResolution resolveSource(
             String claimedSource, String evidence, String emailBody, String additionalNotes) {
         InputSource source = parseSource(claimedSource);
-        if (source == InputSource.CUSTOMER_EMAIL || source == InputSource.CUSTOMER_SUPPLEMENT) {
+        if (source != null && source.isProvidedText()) {
             String quoted = safeText(evidence);
-            String sourceText = source == InputSource.CUSTOMER_EMAIL ? emailBody : additionalNotes;
+            String sourceText = source.isCustomerDescription() ? emailBody : additionalNotes;
             if (containsEvidence(sourceText, quoted)) {
                 return new SourceResolution(source, quoted, null);
             }
             return new SourceResolution(InputSource.AI_ASSUMPTION, null,
-                    "Nem találtam meg a hivatkozott részt az emailben vagy a kiegészítésben. "
+                    "Nem találtam meg a hivatkozott részt a munkaleírásban vagy a kivitelezői megjegyzésben. "
                             + "Ellenőrizd, hogy ez a munka valóban része-e az ajánlatnak.");
         }
         if (source == InputSource.AI_ASSUMPTION) {
@@ -1180,8 +1310,9 @@ public final class AiQuoteSnapshotBuilder {
         if (quote == null) {
             return false;
         }
-        String sourceText = source == InputSource.CUSTOMER_EMAIL ? emailBody
-                : source == InputSource.CUSTOMER_SUPPLEMENT ? additionalNotes : null;
+        String sourceText = source == null ? null
+                : source.isCustomerDescription() ? emailBody
+                : source.isContractorNote() ? additionalNotes : null;
         return containsEvidence(sourceText, quote)
                 && containsNumber(quote, value) && containsUnit(quote, unit);
     }

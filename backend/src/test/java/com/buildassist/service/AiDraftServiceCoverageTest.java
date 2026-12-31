@@ -187,6 +187,20 @@ class AiDraftServiceCoverageTest {
     }
 
     @Test
+    void preservesManuallyEnteredClientNameAcrossReanalysis() throws Exception {
+        when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
+                .thenReturn(validExtraction());
+
+        DraftDtos.AnalysisResponse first = aiDraftService.analyzeEmail(
+                EMAIL_ID, USER_ID, null, "Kovács Béla");
+        DraftDtos.AnalysisResponse refreshed = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
+
+        assertEquals("Kovács Béla", first.clientName());
+        assertEquals("Kovács Béla", refreshed.clientName());
+        assertEquals("Kovács Béla", savedDraft.getClientName());
+    }
+
+    @Test
     void settlementModeSelectionIsPersistedAndRepricesTheRelatedQuoteLine() throws Exception {
         catalogItem.setItemType(CatalogItemType.MATERIAL);
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))

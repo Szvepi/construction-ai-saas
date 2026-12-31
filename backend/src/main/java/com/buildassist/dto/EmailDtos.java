@@ -17,6 +17,7 @@ public final class EmailDtos {
             String subject,
             String fromAddress,
             OffsetDateTime receivedAt,
+            OffsetDateTime modifiedAt,
             boolean replied,
             EmailCategory category,
             EmailDraft.DraftStatus draftStatus,
@@ -35,7 +36,8 @@ public final class EmailDtos {
             long totalElements,
             int totalPages,
             Map<EmailCategory, Long> categoryCounts,
-            long reviewCount) {
+            long reviewCount,
+            Map<String, Long> quoteLifecycleCounts) {
     }
 
     public record EmailDetailResponse(
@@ -44,6 +46,7 @@ public final class EmailDtos {
             String fromAddress,
             String bodyText,
             OffsetDateTime receivedAt,
+            OffsetDateTime modifiedAt,
             boolean replied,
             EmailCategory category,
             String classificationStatus,

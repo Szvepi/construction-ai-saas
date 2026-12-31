@@ -2,7 +2,7 @@
 
 import {useCallback, useEffect, useRef, useState} from "react";
 import {useRouter} from "next/navigation";
-import {ApiError, apiFetch} from "@/lib/api";
+import {ApiError, apiFetch, apiFetchFormData} from "@/lib/api";
 import {isAuthenticated} from "@/lib/auth";
 import type {AppFeatures, GmailStatus} from "@/lib/types";
 import {DashboardLayout} from "@/components/layout/DashboardLayout";
@@ -20,6 +20,26 @@ type RefreshStatus =
     | "NO_NEW_EMAILS"
     | "COMPLETE";
 
+type DictationStatus = "IDLE" | "REQUESTING" | "RECORDING" | "TRANSCRIBING";
+
+const MAX_DICTATION_DURATION_MS = 2 * 60 * 1000;
+const MAX_DICTATION_BYTES = 25_000_000;
+
+function appendTranscript(current: string, transcript: string): string {
+    if (!current) return transcript;
+    return `${current}${current.endsWith("\n") ? "" : "\n"}${transcript}`;
+}
+
+function recordingFilename(contentType: string): string {
+    const type = contentType.split(";", 2)[0].toLowerCase();
+    const extension = type === "audio/mp4" ? "mp4"
+        : type === "audio/mpeg" ? "mp3"
+            : type === "audio/wav" || type === "audio/x-wav" ? "wav"
+                : type === "audio/ogg" ? "ogg"
+                    : type === "audio/flac" ? "flac" : "webm";
+    return `recording.${extension}`;
+}
+
 export default function DashboardPage() {
     const router = useRouter();
     const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
@@ -29,6 +49,9 @@ export default function DashboardPage() {
     const [manualText, setManualText] = useState("");
     const [manualRecipient, setManualRecipient] = useState("");
     const [manualError, setManualError] = useState<string | null>(null);
+    const [dictationError, setDictationError] = useState<string | null>(null);
+    const [dictationMessage, setDictationMessage] = useState<string | null>(null);
+    const [dictationStatus, setDictationStatus] = useState<DictationStatus>("IDLE");
     const [creatingManual, setCreatingManual] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
@@ -39,6 +62,12 @@ export default function DashboardPage() {
     const [refreshNeedsReconnect, setRefreshNeedsReconnect] = useState(false);
     const [emailRefreshKey, setEmailRefreshKey] = useState(0);
     const refreshInFlight = useRef(false);
+    const recorderRef = useRef<MediaRecorder | null>(null);
+    const recordingStreamRef = useRef<MediaStream | null>(null);
+    const recordingChunksRef = useRef<Blob[]>([]);
+    const recordingTimeoutRef = useRef<number | null>(null);
+    const transcriptionAbortRef = useRef<AbortController | null>(null);
+    const mountedRef = useRef(false);
 
     const loadData = useCallback(async () => {
         try {
@@ -164,6 +193,26 @@ export default function DashboardPage() {
         };
     }, [router, loadData, handleRefresh]);
 
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (recordingTimeoutRef.current !== null) {
+                window.clearTimeout(recordingTimeoutRef.current);
+            }
+            const recorder = recorderRef.current;
+            if (recorder) {
+                recorder.ondataavailable = null;
+                recorder.onstop = null;
+                recorder.onerror = null;
+                if (recorder.state !== "inactive") recorder.stop();
+            }
+            recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+            recordingStreamRef.current = null;
+            transcriptionAbortRef.current?.abort();
+        };
+    }, []);
+
     async function handleConnect() {
         try {
             const {authorizationUrl} = await apiFetch<{ authorizationUrl: string }>(
@@ -177,6 +226,7 @@ export default function DashboardPage() {
 
     async function createManualRequest(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (dictationStatus !== "IDLE") return;
         setManualError(null);
         setCreatingManual(true);
         try {
@@ -196,6 +246,136 @@ export default function DashboardPage() {
         }
     }
 
+    function stopDictation() {
+        const recorder = recorderRef.current;
+        if (!recorder || recorder.state === "inactive") return;
+        if (recordingTimeoutRef.current !== null) {
+            window.clearTimeout(recordingTimeoutRef.current);
+            recordingTimeoutRef.current = null;
+        }
+        recorder.stop();
+    }
+
+    async function transcribeRecording(blob: Blob) {
+        if (blob.size === 0) {
+            setDictationError("Nem készült hangfelvétel. Próbáld meg újra.");
+            setDictationStatus("IDLE");
+            return;
+        }
+        if (blob.size > MAX_DICTATION_BYTES) {
+            setDictationError("A hangfelvétel túl nagy. Próbálj rövidebb felvételt készíteni.");
+            setDictationStatus("IDLE");
+            return;
+        }
+
+        setDictationStatus("TRANSCRIBING");
+        setDictationError(null);
+        const formData = new FormData();
+        formData.append("file", blob, recordingFilename(blob.type));
+        const abortController = new AbortController();
+        transcriptionAbortRef.current = abortController;
+        try {
+            const result = await apiFetchFormData<{ text: string }>(
+                "/api/speech/transcriptions",
+                formData,
+                {signal: abortController.signal},
+            );
+            const transcript = result.text.trim();
+            if (!transcript) {
+                throw new Error("Nem sikerült felismerni a beszédet. Próbáld meg újra, vagy írd be a szöveget.");
+            }
+            setManualText((current) => appendTranscript(current, transcript));
+            setDictationMessage("A leirat bekerült a munka leírásába; ellenőrizd és szerkeszd, ha szükséges.");
+        } catch (err) {
+            if (abortController.signal.aborted) return;
+            setDictationError(err instanceof ApiError || err instanceof Error
+                ? err.message : "A hang átírása sikertelen. Próbáld újra, vagy írd be a szöveget.");
+        } finally {
+            transcriptionAbortRef.current = null;
+            if (mountedRef.current) setDictationStatus("IDLE");
+        }
+    }
+
+    async function startDictation() {
+        setDictationError(null);
+        setDictationMessage(null);
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+            setDictationError("Ez a böngésző nem támogatja a hangfelvételt. Írd be a munka leírását.");
+            return;
+        }
+
+        setDictationStatus("REQUESTING");
+        let stream: MediaStream;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({audio: true});
+        } catch (err) {
+            const name = err instanceof DOMException ? err.name : "";
+            setDictationStatus("IDLE");
+            setDictationError(name === "NotAllowedError" || name === "SecurityError"
+                ? "A mikrofon használata nem engedélyezett. Engedélyezd a mikrofont, vagy írd be a szöveget."
+                : name === "NotFoundError"
+                    ? "Nem található mikrofon. Írd be a munka leírását."
+                    : "A mikrofon nem indítható el. Ellenőrizd az engedélyeket, vagy írd be a szöveget.");
+            return;
+        }
+        if (!mountedRef.current) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+        }
+
+        recordingStreamRef.current = stream;
+        recordingChunksRef.current = [];
+        try {
+            const mimeType = ["audio/webm;codecs=opus", "audio/mp4"]
+                .find((candidate) => MediaRecorder.isTypeSupported(candidate));
+            const recorder = new MediaRecorder(stream, mimeType ? {mimeType} : undefined);
+            recorderRef.current = recorder;
+            recorder.ondataavailable = (event) => {
+                if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+            };
+            recorder.onerror = () => {
+                if (recordingTimeoutRef.current !== null) {
+                    window.clearTimeout(recordingTimeoutRef.current);
+                    recordingTimeoutRef.current = null;
+                }
+                recorder.onstop = null;
+                recordingChunksRef.current = [];
+                recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+                recordingStreamRef.current = null;
+                recorderRef.current = null;
+                setDictationStatus("IDLE");
+                setDictationError("A hangfelvétel megszakadt. Próbáld újra, vagy írd be a szöveget.");
+            };
+            recorder.onstop = () => {
+                if (recordingTimeoutRef.current !== null) {
+                    window.clearTimeout(recordingTimeoutRef.current);
+                    recordingTimeoutRef.current = null;
+                }
+                const chunks = recordingChunksRef.current;
+                recordingChunksRef.current = [];
+                recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+                recordingStreamRef.current = null;
+                recorderRef.current = null;
+                const type = recorder.mimeType || chunks.find((chunk) => chunk.type)?.type || "audio/webm";
+                void transcribeRecording(new Blob(chunks, {type}));
+            };
+            recorder.start();
+            setDictationStatus("RECORDING");
+            recordingTimeoutRef.current = window.setTimeout(() => {
+                if (recorder.state !== "inactive") {
+                    setDictationMessage("Elérted a 2 perces felvételi korlátot; az átírás elindult.");
+                    stopDictation();
+                }
+            }, MAX_DICTATION_DURATION_MS);
+        } catch {
+            stream.getTracks().forEach((track) => track.stop());
+            recordingStreamRef.current = null;
+            recorderRef.current = null;
+            setDictationStatus("IDLE");
+            setDictationError("A hangfelvétel nem indítható el. Írd be a munka leírását.");
+        }
+    }
+
     return (
         <DashboardLayout>
             <main className="mx-auto max-w-[1320px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
@@ -210,7 +390,11 @@ export default function DashboardPage() {
                             ajánlatkéréseket.</p>
                     </div>
                     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-                        <Button onClick={() => setShowManualForm((open) => !open)} className="w-full sm:w-auto">
+                        <Button
+                            onClick={() => setShowManualForm((open) => !open)}
+                            disabled={dictationStatus !== "IDLE"}
+                            className="w-full sm:w-auto"
+                        >
                             Új ajánlatkészítés
                         </Button>
                         {gmailEnabled && <Button
@@ -256,11 +440,52 @@ export default function DashboardPage() {
                                 (például 20 m² burkolás, 3 ajtó festése).
                             </span>
                         </label>
+                        <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    disabled={dictationStatus === "REQUESTING"
+                                        || dictationStatus === "TRANSCRIBING" || creatingManual}
+                                    aria-pressed={dictationStatus === "RECORDING"}
+                                    onClick={dictationStatus === "RECORDING" ? stopDictation : () => void startDictation()}
+                                >
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
+                                         stroke="currentColor" strokeWidth="1.8" className="mr-2 h-4 w-4">
+                                        <rect x="8" y="3" width="8" height="12" rx="4"/>
+                                        <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/>
+                                    </svg>
+                                    {dictationStatus === "RECORDING"
+                                        ? "Diktálás leállítása"
+                                        : dictationStatus === "REQUESTING"
+                                            ? "Mikrofon indítása…"
+                                            : dictationStatus === "TRANSCRIBING"
+                                                ? "Átírás folyamatban…"
+                                                : "Diktálás indítása"}
+                                </Button>
+                                {dictationStatus === "RECORDING" && (
+                                    <span role="status" className="text-sm font-medium text-rose-700">
+                                        Felvétel folyamatban
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-500">
+                                Legfeljebb 2 percet rögzíthetsz egyszerre.
+                            </p>
+                            {dictationMessage && (
+                                <p role="status" className="text-sm text-emerald-700">{dictationMessage}</p>
+                            )}
+                            {dictationError && (
+                                <p role="alert" className="text-sm text-rose-700">{dictationError}</p>
+                            )}
+                        </div>
                         {manualError && <p role="alert" className="text-sm text-rose-700">{manualError}</p>}
                         <div className="flex justify-end gap-2">
                             <Button type="button" variant="secondary"
+                                    disabled={dictationStatus !== "IDLE"}
                                     onClick={() => setShowManualForm(false)}>Mégse</Button>
-                            <Button type="submit" disabled={creatingManual || !manualText.trim()}>
+                            <Button type="submit"
+                                    disabled={creatingManual || dictationStatus !== "IDLE" || !manualText.trim()}>
                                 {creatingManual ? "Mentés…" : "Munka mentése"}
                             </Button>
                         </div>

@@ -2,3 +2,15 @@ For tiling, distinguish substrate preparation, waterproofing, floor or wall tile
 grouting, skirting, and edge trims. Use stated surface areas and lengths. Do not invent tile size,
 substrate condition, waterproofing extent, cut waste, or material allowance; use configured catalog
 parameters when available.
+
+TILING SCOPE AND QUANTITIES:
+- Keep floor area, wall area, and linear trim/skirting quantities distinct. A stated floor area does
+  not establish the wall-tile area; do not infer wall height, perimeter, or the extent of tiled
+  surfaces from room floor area alone.
+- Use a stated area for the surface it describes and a stated length for skirting or edge trims.
+  Combine floor and wall areas only when the supplied text gives a total for both or the requested
+  catalog line explicitly covers that combined scope.
+- Treat substrate preparation and waterproofing as separate work only when requested or supported
+  by a matching catalog item. Do not assume that all walls or the entire room require waterproofing.
+- Do not add tile-size, cutting-waste, package-rounding, or material-allowance assumptions unless
+  the supplied text states them or the selected catalog configuration supplies the relevant parameter.

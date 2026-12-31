@@ -100,6 +100,12 @@ public class AiDraftService {
 
     @Transactional
     public DraftDtos.AnalysisResponse analyzeEmail(Long emailId, Long userId, String additionalNotes) {
+        return analyzeEmail(emailId, userId, additionalNotes, null);
+    }
+
+    @Transactional
+    public DraftDtos.AnalysisResponse analyzeEmail(
+            Long emailId, Long userId, String additionalNotes, String clientName) {
         List<CatalogItem> catalogItems = quoteSetupValidationService.catalogItemsForAnalysis(userId);
         TradeProfile tradeProfile = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("A felhasználó nem található."))
@@ -122,6 +128,13 @@ public class AiDraftService {
                     : extraction.message();
             throw new IllegalArgumentException(message);
         }
+        String resolvedClientName = normalizeOptional(clientName);
+        if (resolvedClientName == null && previousDraft != null) {
+            resolvedClientName = normalizeOptional(previousDraft.getClientName());
+        }
+        if (resolvedClientName == null) {
+            resolvedClientName = normalizeOptional(extraction.clientName());
+        }
         AiQuoteSnapshotBuilder.BuildResult build = snapshotBuilder.build(
                 extraction, catalogItems, email.getBodyText(), normalizedNotes);
         DraftQuoteSnapshot snapshot = build.snapshot();
@@ -138,7 +151,7 @@ public class AiDraftService {
                 ? previousDraft : new EmailDraft();
         draft.setEmail(email);
         draft.setDraftBody("");
-        draft.setClientName(extraction.clientName());
+        draft.setClientName(resolvedClientName);
         draft.setAdditionalNotes(normalizedNotes);
         draft.setIncludeAdditionalNotes(false);
         draft.setStatus(EmailDraft.DraftStatus.PENDING_REVIEW);
@@ -153,7 +166,7 @@ public class AiDraftService {
         CoverageResponse coverage = coverageFor(savedDraft);
         return new DraftDtos.AnalysisResponse(
                 savedDraft.getId(),
-                extraction.clientName(),
+                savedDraft.getClientName(),
                 lineItems(snapshot, savedDraft, userId),
                 build.unmappedRequests(),
                 build.reviewWarnings(),
@@ -992,8 +1005,8 @@ public class AiDraftService {
                 approved = true;
                 evidence = null;
             }
-            if (source == InputSource.CUSTOMER_EMAIL || source == InputSource.CUSTOMER_SUPPLEMENT) {
-                String sourceText = source == InputSource.CUSTOMER_EMAIL ? emailBody : additionalNotes;
+            if (source != null && source.isProvidedText()) {
+                String sourceText = source.isCustomerDescription() ? emailBody : additionalNotes;
                 if (value != null && (evidence == null || sourceText == null || !sourceText.contains(evidence))) {
                     value = null;
                     source = InputSource.AI_ASSUMPTION;

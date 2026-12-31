@@ -131,7 +131,10 @@ public final class DraftDtos {
         }
     }
 
-    public record AnalyzeRequest(String additionalNotes) {
+    public record AnalyzeRequest(String additionalNotes, String clientName) {
+        public AnalyzeRequest(String additionalNotes) {
+            this(additionalNotes, null);
+        }
     }
 
     public record ManualDraftRequest(String clientName, String additionalNotes) {

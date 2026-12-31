@@ -2,3 +2,17 @@ For plumbing, gas, and building-services work, distinguish fixture installation,
 outlets, pipe routes, heating systems, and equipment connections. Use stated fixture counts and
 pipe lengths. Do not infer hidden route lengths, pipe diameters, pressure requirements, equipment
 specifications, or other site conditions.
+
+PLUMBING AND BUILDING-SERVICES QUANTITIES:
+- Keep fixture counts, water/drainage outlet counts, and pipe lengths separate. For example, a
+  stated number of sinks does not establish the number of faucets, outlets, or connection points.
+  Use each quantity only for a catalog line whose unit and scope match it.
+- Use measured pipe-route lengths directly. Estimate a route only when the described dimensions
+  support a visible, reviewable calculation; do not derive hidden pipe lengths from fixture counts
+  or assume a shared route.
+- Keep fixture installation, outlet work, pipe routing, and equipment connections separate only
+  when they are requested or separately represented by the catalog. Do not double-charge connection
+  work already included in a matching combined item.
+- For gas, heating, and pressurized systems, never infer pipe material/diameter, pressure, capacity,
+  or equipment compatibility. If a selected catalog calculation requires one of these values, leave
+  it missing for contractor review.

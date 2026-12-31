@@ -201,6 +201,20 @@ class EmailSearchRepositoryIntegrationTest {
     }
 
     @Test
+    void modificationDateSortUsesLatestDraftUpdateWithReceivedDateFallback() {
+        saveEmail(ownConnection, "Recent received", "recent@example.com",
+                sameReceivedAt.plusHours(2), EmailCategory.QUOTE_REQUEST);
+
+        Page<EmailRepository.SearchRow> result = emailRepository.searchEmailsByModifiedAtDescending(
+                ownConnection.getId(), null, null, null, PageRequest.of(0, 25));
+
+        assertEquals("Draft review", result.getContent().getFirst().getSubject());
+        assertEquals(sameReceivedAt.plusHours(2).toInstant(), result.getContent().stream()
+                .filter(row -> row.getSubject().equals("Recent received"))
+                .findFirst().orElseThrow().getModifiedAt());
+    }
+
+    @Test
     void tabCountsFollowSearchButIgnoreActiveCategoryAndDraftFilters() {
         List<EmailRepository.CategoryCount> counts =
                 emailRepository.countSearchEmailsByCategory(ownConnection.getId(), "%example.com%");

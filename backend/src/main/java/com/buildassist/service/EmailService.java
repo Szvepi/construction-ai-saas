@@ -33,8 +33,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -86,6 +87,7 @@ public class EmailService {
             String draftStatus,
             int pageNumber,
             int pageSize,
+            String sortBy,
             String direction) {
         if (pageNumber < 0) {
             throw new IllegalArgumentException("Az oldalszám nem lehet negatív.");
@@ -96,17 +98,30 @@ public class EmailService {
         if (direction == null || !(direction.equalsIgnoreCase("asc") || direction.equalsIgnoreCase("desc"))) {
             throw new IllegalArgumentException("A rendezés iránya érvénytelen.");
         }
+        String normalizedSortBy = sortBy == null || sortBy.isBlank() ? "modifiedAt" : sortBy;
+        if (!List.of("modifiedAt", "receivedAt").contains(normalizedSortBy)) {
+            throw new IllegalArgumentException("A rendezés mezője érvénytelen.");
+        }
         validateDraftStatus(draftStatus);
 
         String searchPattern = toSearchPattern(query);
         Map<EmailCategory, Long> categoryCounts = emptyCategoryCounts();
         String categoryName = category == null ? null : category.name();
         Pageable pageable = PageRequest.of(pageNumber, pageSize);
-        Page<SearchRow> results = direction.equalsIgnoreCase("asc")
-                ? emailRepository.searchEmailsAscending(
-                        userId, searchPattern, categoryName, draftStatus, pageable)
-                : emailRepository.searchEmailsDescending(
-                        userId, searchPattern, categoryName, draftStatus, pageable);
+        Page<SearchRow> results;
+        if (normalizedSortBy.equals("modifiedAt")) {
+            results = direction.equalsIgnoreCase("asc")
+                    ? emailRepository.searchEmailsByModifiedAtAscending(
+                            userId, searchPattern, categoryName, draftStatus, pageable)
+                    : emailRepository.searchEmailsByModifiedAtDescending(
+                            userId, searchPattern, categoryName, draftStatus, pageable);
+        } else {
+            results = direction.equalsIgnoreCase("asc")
+                    ? emailRepository.searchEmailsAscending(
+                            userId, searchPattern, categoryName, draftStatus, pageable)
+                    : emailRepository.searchEmailsDescending(
+                            userId, searchPattern, categoryName, draftStatus, pageable);
+        }
 
         List<CategoryCount> counts = emailRepository.countSearchEmailsByCategory(
                 userId, searchPattern);
@@ -114,6 +129,15 @@ public class EmailService {
             categoryCounts.put(EmailCategory.valueOf(count.getCategory()), count.getCount());
         }
         long reviewCount = emailRepository.countReviewEmails(userId, searchPattern);
+        Map<String, Long> quoteLifecycleCounts = new LinkedHashMap<>();
+        quoteLifecycleCounts.put("QUOTE_IN_PROGRESS", 0L);
+        quoteLifecycleCounts.put("QUOTE_SENT", 0L);
+        quoteLifecycleCounts.put("QUOTE_ACCEPTED", 0L);
+        quoteLifecycleCounts.put("QUOTE_REJECTED", 0L);
+        for (EmailRepository.QuoteLifecycleCount count :
+                emailRepository.countQuoteLifecycleStatuses(userId, searchPattern)) {
+            quoteLifecycleCounts.put(count.getStatus(), count.getCount());
+        }
 
         List<EmailSummaryResponse> content = results.getContent().stream()
                 .map(this::toSummaryResponse)
@@ -126,11 +150,16 @@ public class EmailService {
                 results.getTotalElements(),
                 results.getTotalPages(),
                 categoryCounts,
-                reviewCount);
+                reviewCount,
+                quoteLifecycleCounts);
     }
 
     private void validateDraftStatus(String draftStatus) {
         if (draftStatus == null || draftStatus.equals("REVIEW")) {
+            return;
+        }
+        if (List.of("QUOTE_IN_PROGRESS", "QUOTE_SENT", "QUOTE_ACCEPTED", "QUOTE_REJECTED")
+                .contains(draftStatus)) {
             return;
         }
         try {
@@ -147,6 +176,7 @@ public class EmailService {
                 row.getSubject(),
                 row.getFromAddress(),
                 row.getReceivedAt().atOffset(ZoneOffset.UTC),
+                row.getModifiedAt().atOffset(ZoneOffset.UTC),
                 Boolean.TRUE.equals(row.getReplied()),
                 EmailCategory.valueOf(row.getCategory()),
                 row.getDraftStatus() == null ? null : EmailDraft.DraftStatus.valueOf(row.getDraftStatus()),
@@ -197,6 +227,7 @@ public class EmailService {
                 email.getFromAddress(),
                 email.getBodyText(),
                 email.getEmailReceivedAt(),
+                modifiedAt(email),
                 email.isReplied(),
                 email.getCategory(),
                 email.getClassificationStatus(),
@@ -237,6 +268,7 @@ public class EmailService {
         email.setClassificationRuleId(null);
         email.setClassificationActiveAttemptId(null);
         email.setClassificationCompletedAt(Instant.now());
+        email.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         emailRepository.save(email);
 
         return new EmailDtos.UpdateCategoryResponse(email.getId(), email.getCategory());
@@ -302,6 +334,7 @@ public class EmailService {
         if (email.getSource() == EmailSource.MANUAL) {
             email.setFromAddress(recipient);
         }
+        email.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         emailRepository.save(email);
         return new EmailDtos.UpdateRecipientResponse(email.getId(), recipient);
     }
@@ -321,6 +354,7 @@ public class EmailService {
         }
 
         email.setBodyText(bodyText.trim());
+        email.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
         Email savedEmail = emailRepository.save(email);
         return new EmailDtos.UpdateManualRequestTextResponse(savedEmail.getId(), savedEmail.getBodyText());
     }
@@ -357,6 +391,7 @@ public class EmailService {
                 email.getSubject(),
                 email.getFromAddress(),
                 email.getEmailReceivedAt(),
+                modifiedAt(email),
                 email.isReplied(),
                 email.getCategory(),
                 emailDraftRepository.findTopByEmailIdOrderByCreatedAtDesc(email.getId())
@@ -369,6 +404,20 @@ public class EmailService {
                 email.getClassificationReason(),
                 email.getClassificationEvidence(),
                 email.getSource() == null ? EmailSource.GMAIL.name() : email.getSource().name());
+    }
+
+    private OffsetDateTime modifiedAt(Email email) {
+        Instant emailUpdatedAt = email.getUpdatedAt() == null
+                ? email.getEmailReceivedAt().toInstant()
+                : email.getUpdatedAt().toInstant();
+        Instant latestDraftUpdate = emailDraftRepository
+                .findTopByEmailIdOrderByUpdatedAtDescIdDesc(email.getId())
+                .map(EmailDraft::getUpdatedAt)
+                .orElse(null);
+        Instant latestUpdate = latestDraftUpdate != null && latestDraftUpdate.isAfter(emailUpdatedAt)
+                ? latestDraftUpdate
+                : emailUpdatedAt;
+        return latestUpdate.atOffset(ZoneOffset.UTC);
     }
 
     private String recipientAddress(Email email) {

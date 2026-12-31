@@ -57,9 +57,10 @@ public class EmailController {
             @RequestParam(required = false) String draftStatus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size,
+            @RequestParam(defaultValue = "modifiedAt") String sortBy,
             @RequestParam(defaultValue = "desc") String direction) {
         return emailService.searchEmails(
-                SecurityUtils.currentUserId(), q, category, draftStatus, page, size, direction);
+                SecurityUtils.currentUserId(), q, category, draftStatus, page, size, sortBy, direction);
     }
 
     @GetMapping("/{id}")

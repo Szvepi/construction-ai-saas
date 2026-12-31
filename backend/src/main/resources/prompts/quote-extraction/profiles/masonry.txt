@@ -2,3 +2,17 @@ For masonry and structural work, distinguish wall construction, plastering, floo
 reinforcement, formwork, demolition, and openings or lintels. Use area for surface work and volume
 only when dimensions support it. Do not infer wall thickness, structural design, reinforcement,
 demolition volume, or load-bearing properties.
+
+MASONRY AND STRUCTURAL QUANTITIES:
+- For a wall or other planar surface, calculate face area from stated length and height when the
+  selected catalog item is area-based. Use the catalog's matching unit; do not use face area as a
+  volume or board/material surface quantity unless the item scope calls for it.
+- For wall, concrete, or screed volume, use a known area with a stated thickness, or three stated
+  dimensions. Do not assume wall/slab thickness. Keep any independently calculable area when a
+  required thickness is missing.
+- Use gross area when an opening is mentioned without dimensions; deduct an opening only when its
+  dimensions are provided and the selected quantity is defined net of openings. Do not ask for
+  opening dimensions solely to provide a useful gross-area estimate.
+- Never infer load-bearing status, reinforcement layout, structural design, or demolition extent.
+  If the selected catalog calculation depends on these site-specific details, leave them missing
+  for contractor review.

@@ -23,6 +23,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
         String getSubject();
         String getFromAddress();
         Instant getReceivedAt();
+        Instant getModifiedAt();
         Boolean getReplied();
         String getCategory();
         String getDraftStatus();
@@ -36,6 +37,11 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
 
     interface CategoryCount {
         String getCategory();
+        Long getCount();
+    }
+
+    interface QuoteLifecycleCount {
+        String getStatus();
         Long getCount();
     }
 
@@ -168,6 +174,13 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                 LIMIT 1
             ) latest ON TRUE
             LEFT JOIN LATERAL (
+                SELECT d.updated_at
+                FROM email_drafts d
+                WHERE d.email_id = e.id
+                ORDER BY d.updated_at DESC, d.id DESC
+                LIMIT 1
+            ) latest_modified ON TRUE
+            LEFT JOIN LATERAL (
                 SELECT d.status, d.quote_response_status
                 FROM email_drafts d
                 WHERE d.email_id = e.id
@@ -188,7 +201,30 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                       AND latest.status IN ('DRAFT', 'PENDING_REVIEW')
                   )
                   OR (
-                      CAST(:draftStatus AS VARCHAR) <> 'REVIEW'
+                      CAST(:draftStatus AS VARCHAR) = 'QUOTE_IN_PROGRESS'
+                      AND e.category = 'QUOTE_REQUEST'
+                      AND sent_quote.status IS NULL
+                  )
+                  OR (
+                      CAST(:draftStatus AS VARCHAR) = 'QUOTE_SENT'
+                      AND e.category = 'QUOTE_REQUEST'
+                      AND sent_quote.status = 'SENT'
+                      AND sent_quote.quote_response_status IS NULL
+                  )
+                  OR (
+                      CAST(:draftStatus AS VARCHAR) = 'QUOTE_ACCEPTED'
+                      AND e.category = 'QUOTE_REQUEST'
+                      AND sent_quote.quote_response_status = 'ACCEPTED'
+                  )
+                  OR (
+                      CAST(:draftStatus AS VARCHAR) = 'QUOTE_REJECTED'
+                      AND e.category = 'QUOTE_REQUEST'
+                      AND sent_quote.quote_response_status = 'REJECTED'
+                  )
+                  OR (
+                      CAST(:draftStatus AS VARCHAR) NOT IN (
+                          'REVIEW', 'QUOTE_IN_PROGRESS', 'QUOTE_SENT', 'QUOTE_ACCEPTED', 'QUOTE_REJECTED'
+                      )
                       AND latest.status = :draftStatus
                   )
               )
@@ -199,6 +235,7 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
                    e.subject AS "subject",
                    e.from_address AS "fromAddress",
                    e.email_received_at AS "receivedAt",
+                   GREATEST(e.updated_at, COALESCE(latest_modified.updated_at, e.email_received_at)) AS "modifiedAt",
                    e.is_replied AS "replied",
                    e.category AS "category",
                    latest.status AS "draftStatus",
@@ -232,6 +269,28 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             @Param("draftStatus") String draftStatus,
             Pageable pageable);
 
+    @Query(value = SEARCH_SELECT
+                    + " ORDER BY GREATEST(e.updated_at, COALESCE(latest_modified.updated_at, e.email_received_at)) DESC, e.id DESC",
+            countQuery = SEARCH_COUNT,
+            nativeQuery = true)
+    Page<SearchRow> searchEmailsByModifiedAtDescending(
+            @Param("userId") Long userId,
+            @Param("searchPattern") String searchPattern,
+            @Param("category") String category,
+            @Param("draftStatus") String draftStatus,
+            Pageable pageable);
+
+    @Query(value = SEARCH_SELECT
+                    + " ORDER BY GREATEST(e.updated_at, COALESCE(latest_modified.updated_at, e.email_received_at)) ASC, e.id ASC",
+            countQuery = SEARCH_COUNT,
+            nativeQuery = true)
+    Page<SearchRow> searchEmailsByModifiedAtAscending(
+            @Param("userId") Long userId,
+            @Param("searchPattern") String searchPattern,
+            @Param("category") String category,
+            @Param("draftStatus") String draftStatus,
+            Pageable pageable);
+
     @Query(value = """
             SELECT e.category AS "category", COUNT(*) AS "count"
             FROM emails e
@@ -243,6 +302,36 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
             """,
             nativeQuery = true)
     List<CategoryCount> countSearchEmailsByCategory(
+            @Param("userId") Long userId,
+            @Param("searchPattern") String searchPattern);
+
+    @Query(value = """
+            SELECT lifecycle.status AS "status", COUNT(*) AS "count"
+            FROM (
+                SELECT CASE
+                           WHEN sent_quote.quote_response_status = 'ACCEPTED' THEN 'QUOTE_ACCEPTED'
+                           WHEN sent_quote.quote_response_status = 'REJECTED' THEN 'QUOTE_REJECTED'
+                           WHEN sent_quote.status = 'SENT' THEN 'QUOTE_SENT'
+                           ELSE 'QUOTE_IN_PROGRESS'
+                       END AS status
+                FROM emails e
+                LEFT JOIN LATERAL (
+                    SELECT d.status, d.quote_response_status
+                    FROM email_drafts d
+                    WHERE d.email_id = e.id
+                      AND d.status = 'SENT'
+                    ORDER BY d.sent_at DESC NULLS LAST, d.id DESC
+                    LIMIT 1
+                ) sent_quote ON TRUE
+                WHERE e.user_id = :userId
+                  AND e.category = 'QUOTE_REQUEST'
+                  AND (CAST(:searchPattern AS VARCHAR) IS NULL
+                       OR LOWER(e.subject) LIKE :searchPattern ESCAPE '!'
+                       OR LOWER(e.from_address) LIKE :searchPattern ESCAPE '!')
+            ) lifecycle
+            GROUP BY lifecycle.status
+            """, nativeQuery = true)
+    List<QuoteLifecycleCount> countQuoteLifecycleStatuses(
             @Param("userId") Long userId,
             @Param("searchPattern") String searchPattern);
 

@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.Data;
 
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 
 @Entity
 @Table(name = "emails")
@@ -50,6 +51,9 @@ public class Email {
     // Gmail befogadás időpontja.
     @Column(name = "email_received_at", nullable = false)
     private OffsetDateTime emailReceivedAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private OffsetDateTime updatedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "category", nullable = false, length = 50)
@@ -104,11 +108,15 @@ public class Email {
     private Long classificationActiveAttemptId;
 
     @PrePersist
-    private void initializeClassificationQueuedAt() {
+    private void initializeBeforePersist() {
         if (classificationQueuedAt == null) {
             classificationQueuedAt = syncedAt != null
                     ? syncedAt.toInstant()
                     : emailReceivedAt != null ? emailReceivedAt.toInstant() : java.time.Instant.now();
         }
+        if (updatedAt == null) {
+            updatedAt = emailReceivedAt != null ? emailReceivedAt : OffsetDateTime.now(ZoneOffset.UTC);
+        }
     }
+
 }

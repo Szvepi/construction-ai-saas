@@ -64,6 +64,93 @@ function settlementModeFromValue(value: string): SettlementMode | null {
     }
 }
 
+type WorkApprovalGroup = {
+    workId: string;
+    name: string;
+    status: CoverageStatus;
+    statusLabel: string;
+    statusClassName: string;
+    lineItemCount: number;
+    lineNames: string[];
+    primaryLineItemId: string;
+    canApprove: boolean;
+    estimateAvailable: boolean;
+    userConfirmed: boolean;
+};
+
+function getWorkApprovalGroups(
+    lineItems: DraftLineItem[],
+    quoteSnapshot: DraftQuoteSnapshot | null,
+    coverageItems: CoverageWorkItem[],
+): WorkApprovalGroup[] {
+    if (!quoteSnapshot) return [];
+
+    return quoteSnapshot.workItems.flatMap((work) => {
+        const snapshotLines = quoteSnapshot.lineItems.filter((line) => line.workId === work.workId);
+        const relatedItems = lineItems.filter((item) =>
+            item.lineItemId && snapshotLines.some((line) => line.lineItemId === item.lineItemId));
+        const primaryItem = relatedItems[0];
+        if (!primaryItem?.lineItemId) return [];
+
+        const coverageItem = coverageItems.find((item) => item.workId === work.workId);
+        const primarySnapshotLine = snapshotLines.find((line) => line.lineItemId === primaryItem.lineItemId);
+        const autoApprovedManualLine = !coverageItem
+            && primaryItem.userOverrideLine
+            && primarySnapshotLine?.calculationResult.status === "VALID";
+        const status = coverageItem?.status ?? (autoApprovedManualLine ? "INCLUDED" : "NEEDS_REVIEW");
+        const userConfirmed = Boolean(coverageItem?.userConfirmed);
+        const isApproved = userConfirmed || autoApprovedManualLine;
+        const linkedLineIds = [
+            coverageItem?.linkedLineItemId,
+            ...(coverageItem?.linkedLineItemIds ?? []),
+        ].filter((lineId): lineId is string => lineId !== null && lineId !== undefined);
+        const hasManualQuantityOverride = (snapshotLine: DraftQuoteSnapshot["lineItems"][number]) => {
+            const draftItem = lineItems.find((item) => item.lineItemId === snapshotLine.lineItemId);
+            return snapshotLine.calculationResult.status !== "VALID"
+                && snapshotLine.calculationResult.status !== "ESTIMATE"
+                && snapshotLine.customerChargeQuantity == null
+                && snapshotLine.catalogItemId != null
+                && draftItem?.quantity != null
+                && Number.isFinite(draftItem.quantity)
+                && draftItem.quantity > 0;
+        };
+        const allRelatedLinesReady = snapshotLines.length > 0
+            && snapshotLines.every((line) =>
+                line.calculationResult.status === "VALID" || hasManualQuantityOverride(line));
+        const hasManualQuantityResolution = snapshotLines.some(hasManualQuantityOverride);
+        const canApprove = allRelatedLinesReady
+            && (linkedLineIds.includes(primaryItem.lineItemId) || hasManualQuantityResolution)
+            && (work.recognitionStatus === "MAPPED" || work.recognitionStatus === "NEEDS_REVIEW")
+            && (status === "NEEDS_REVIEW" || (status === "INCLUDED" && !coverageItem?.userConfirmed));
+        const estimateAvailable = snapshotLines.some((line) =>
+            line.chargeable && line.calculationResult.status === "ESTIMATE");
+        const statusLabel = status === "INCLUDED"
+            ? isApproved ? "Jóváhagyva" : "Ellenőrzésre vár"
+                : status === "EXCLUDED" ? "Kihagyva"
+                    : estimateAvailable ? "Becslés ellenőrizendő"
+                        : status === "MISSING" ? "Hiányzó adat" : "Jóváhagyásra vár";
+        const statusClassName = status === "EXCLUDED"
+            ? "bg-slate-100 text-slate-700"
+            : isApproved
+                ? "bg-emerald-50 text-emerald-800"
+                : "bg-amber-100 text-amber-900";
+
+        return [{
+            workId: work.workId,
+            name: coverageItem?.name ?? work.originalRequest,
+            status,
+            statusLabel,
+            statusClassName,
+            lineItemCount: relatedItems.length,
+            lineNames: relatedItems.map((item) => item.name),
+            primaryLineItemId: primaryItem.lineItemId,
+            canApprove,
+            estimateAvailable,
+            userConfirmed,
+        }];
+    });
+}
+
 export function QuoteLineItemsEditor({
                                          lineItems,
                                          quoteSnapshot,
@@ -128,6 +215,7 @@ export function QuoteLineItemsEditor({
     const standaloneWarnings = coverageWarnings.filter((warning) =>
         !warningIdsShownWithLines.has(warning.warningId)
         && !warningIdsShownWithUnassignedWorks.has(warning.warningId));
+    const workApprovalGroups = getWorkApprovalGroups(lineItems, quoteSnapshot, coverageItems);
 
     function manualLineDraft(
         key: string,
@@ -168,6 +256,70 @@ export function QuoteLineItemsEditor({
                    className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                     Az elemzés azóta módosult. A jóváhagyás előtt indíts újraelemzést.
                 </p>
+            )}
+
+            {workApprovalGroups.length > 0 && (
+                <div className="mt-5 space-y-3">
+                    <div>
+                        <h3 className="text-sm font-semibold text-slate-900">Munkák jóváhagyása</h3>
+                        <p className="mt-1 text-sm text-slate-600">
+                            A döntés a munka összes kapcsolódó ajánlati sorára érvényes.
+                        </p>
+                    </div>
+                    {workApprovalGroups.map((group) => (
+                        <article key={group.workId}
+                                 className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <h4 className="font-semibold text-slate-900">{group.name}</h4>
+                                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${group.statusClassName}`}>
+                                            {group.statusLabel}
+                                        </span>
+                                    </div>
+                                    <p className="mt-1 text-sm text-slate-600">
+                                        {group.lineItemCount} kapcsolódó ajánlati tétel; a döntés mindegyikre érvényes.
+                                    </p>
+                                    <p className="mt-1 break-words text-xs text-slate-500">
+                                        {group.lineNames.join(" · ")}
+                                    </p>
+                                </div>
+                                <div className="flex shrink-0 flex-wrap gap-2">
+                                    {group.status !== "EXCLUDED" && group.estimateAvailable && (
+                                        <Button type="button" variant="secondary" disabled={busy}
+                                                onClick={() => onApproveEstimate(group.workId)}>
+                                            Becslés jóváhagyása
+                                        </Button>
+                                    )}
+                                    {group.status !== "EXCLUDED" && !group.estimateAvailable && group.canApprove && (
+                                        <Button type="button" variant="secondary" disabled={busy}
+                                                onClick={() => onSetWorkDecision(
+                                                    group.workId, "INCLUDED", group.primaryLineItemId)}>
+                                            Munka jóváhagyása
+                                        </Button>
+                                    )}
+                                    {group.status === "EXCLUDED" ? (
+                                        <Button type="button" variant="ghost" disabled={busy}
+                                                onClick={() => onSetWorkDecision(group.workId, "NEEDS_REVIEW")}>
+                                            Döntés visszavonása
+                                        </Button>
+                                    ) : (
+                                        <Button type="button" variant="ghost" disabled={busy}
+                                                onClick={() => onSetWorkDecision(group.workId, "EXCLUDED")}>
+                                            Kihagyom
+                                        </Button>
+                                    )}
+                                    {group.status === "INCLUDED" && group.userConfirmed && (
+                                        <Button type="button" variant="ghost" disabled={busy}
+                                                onClick={() => onSetWorkDecision(group.workId, "NEEDS_REVIEW")}>
+                                            Ellenőrzés újranyitása
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        </article>
+                    ))}
+                </div>
             )}
 
             {lineItems.length === 0 ? (
@@ -319,8 +471,6 @@ export function QuoteLineItemsEditor({
                                         warnings={coverageWarnings}
                                         settlementModeOverride={settlementModeOverrides[line.workId]}
                                         busy={busy}
-                                        onSetWorkDecision={onSetWorkDecision}
-                                        onApproveEstimate={onApproveEstimate}
                                         onAcknowledgeWarning={onAcknowledgeWarning}
                                         onUpdateParameter={onUpdateParameter}
                                         onUpdateSettlementMode={onUpdateSettlementMode}
@@ -355,13 +505,15 @@ export function QuoteLineItemsEditor({
                                                            quantity: event.target.value
                                                        })}
                                                        className={inputClassName}/>
-                                                <input aria-label="Kézi tétel mértékegysége"
-                                                       value={editingThisLine.unit}
-                                                       onChange={(event) => setEditingManual({
-                                                           ...editingThisLine,
-                                                           unit: event.target.value
-                                                       })}
-                                                       className={inputClassName}/>
+                                                <label className="text-xs font-medium text-slate-600">
+                                                    Mértékegység
+                                                    <UnitSelect value={editingThisLine.unit}
+                                                                onChange={(unit) => setEditingManual({
+                                                                    ...editingThisLine,
+                                                                    unit,
+                                                                })}
+                                                                className={`${inputClassName} mt-1`}/>
+                                                </label>
                                                 <input aria-label="Kézi tétel nettó egységára" type="number" min="0.01"
                                                        value={editingThisLine.price}
                                                        onChange={(event) => setEditingManual({
@@ -418,6 +570,8 @@ export function QuoteLineItemsEditor({
                     {workItemsNeedingManualLines.map((work) => {
                         const snapshotWork = quoteSnapshot?.workItems.find((candidate) =>
                             candidate.workId === work.workId);
+                        const originalRequest = snapshotWork?.originalRequest ?? work.explanation;
+                        const showOriginalRequest = originalRequest.trim() !== work.name.trim();
                         const workLines = quoteSnapshot?.lineItems.filter((line) =>
                             line.workId === work.workId) ?? [];
                         const unmappedLines = snapshotWork?.unmappedLines ?? [];
@@ -442,7 +596,9 @@ export function QuoteLineItemsEditor({
                                 <div className="flex flex-wrap items-start justify-between gap-2">
                                     <div>
                                         <p className="text-sm font-semibold text-slate-900">{work.name}</p>
-                                        <p className="mt-1 text-sm text-slate-600">{snapshotWork?.originalRequest ?? work.explanation}</p>
+                                        {showOriginalRequest && (
+                                            <p className="mt-1 text-sm text-slate-600">{originalRequest}</p>
+                                        )}
                                     </div>
                                     <span
                                         className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
@@ -643,27 +799,15 @@ export function QuoteLineItemsEditor({
                                     </label>
                                     <label className="text-xs font-medium text-slate-600">
                                         Mértékegység
-                                        <select
+                                        <UnitSelect
                                             value={draft.unit}
                                             disabled={busy}
-                                            onChange={(event) => updateManualLineDraft(draftKey, {
-                                                ...draft, unit: event.target.value,
+                                            allowEmpty
+                                            onChange={(unit) => updateManualLineDraft(draftKey, {
+                                                ...draft, unit,
                                             })}
                                             className={`${inputClassName} mt-1`}
-                                        >
-                                            <option value="">Válassz mértékegységet</option>
-                                            <option value="db">db</option>
-                                            <option value="m">m</option>
-                                            <option value="m2">m²</option>
-                                            <option value="m3">m³</option>
-                                            <option value="cm">cm</option>
-                                            <option value="mm">mm</option>
-                                            <option value="kg">kg</option>
-                                            <option value="l">l</option>
-                                            <option value="ora">óra</option>
-                                            <option value="m2/l">m²/l</option>
-                                            <option value="%">%</option>
-                                        </select>
+                                        />
                                     </label>
                                     <label className="text-xs font-medium text-slate-600">
                                         Nettó egységár (Ft)
@@ -768,9 +912,8 @@ export function QuoteLineItemsEditor({
                                disabled={busy} className={`${inputClassName} mt-1`}/>
                     </label>
                     <label className="text-xs font-medium text-slate-600">Mértékegység
-                        <input value={manualUnit} onChange={(event) => setManualUnit(event.target.value)}
-                               disabled={busy} placeholder="db, m, m2, m3..."
-                               className={`${inputClassName} mt-1`}/>
+                        <UnitSelect value={manualUnit} onChange={setManualUnit}
+                                    disabled={busy} className={`${inputClassName} mt-1`}/>
                     </label>
                     <label className="text-xs font-medium text-slate-600">Nettó egységár (Ft)
                         <input type="number" min="0.01" step="any" value={manualPrice}

@@ -1,10 +1,9 @@
 package com.buildassist.controller;
 
+import com.buildassist.exception.InvalidCredentialsException;
 import com.buildassist.service.GmailBackfillException;
 import com.buildassist.service.QuoteSetupIncompleteException;
-import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -12,8 +11,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
-import com.buildassist.exception.InvalidCredentialsException;
+
+import java.util.Locale;
+import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -23,16 +25,23 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, String>> handleValidation(MethodArgumentNotValidException ex) {
         String message = ex.getBindingResult().getFieldErrors().stream()
-            .findFirst()
-            .map(err -> validationMessage(err.getDefaultMessage()))
-            .orElse("A megadott adatok ellenőrzése sikertelen.");
+                .findFirst()
+                .map(err -> validationMessage(err.getDefaultMessage()))
+                .orElse("A megadott adatok ellenőrzése sikertelen.");
         return ResponseEntity.badRequest().body(Map.of("error", message));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, String>> handleMaxUploadSizeExceeded(
+            MaxUploadSizeExceededException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(Map.of("error", "A hangfelvétel túl nagy. Próbálj rövidebb felvételt készíteni."));
     }
 
     @ExceptionHandler(UnsupportedOperationException.class)
     public ResponseEntity<Map<String, String>> handleNotImplemented(UnsupportedOperationException ex) {
         return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-            .body(Map.of("error", "Ez a funkció jelenleg nem érhető el."));
+                .body(Map.of("error", "Ez a funkció jelenleg nem érhető el."));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -57,7 +66,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, String>> handleGmailBackfill(GmailBackfillException ex) {
         return ResponseEntity.status(ex.getStatus())
                 .body(Map.of("error", clientMessage(
-                        ex.getMessage(), "A Gmail-szinkronizálás nem sikerült. Próbáld újra később."),
+                                ex.getMessage(), "A Gmail-szinkronizálás nem sikerült. Próbáld újra később."),
                         "code", ex.getCode()));
     }
 
@@ -76,7 +85,7 @@ public class GlobalExceptionHandler {
             HttpServletRequest request) {
         log.error("Unhandled exception for {} {}", request.getMethod(), request.getRequestURI(), ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(Map.of("error", "Váratlan hiba történt a kérés feldolgozása közben."));
+                .body(Map.of("error", "Váratlan hiba történt a kérés feldolgozása közben. Kérlek próbáld meg újra."));
     }
 
     private String validationMessage(String message) {

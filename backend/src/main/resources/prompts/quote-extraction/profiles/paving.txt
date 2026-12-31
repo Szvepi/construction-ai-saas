@@ -2,3 +2,17 @@ For paving and earthworks, distinguish excavation and ground preparation, compac
 bedding, edging, paving installation, and removal or disposal. Use area for surface-based work,
 length for edging, and volume only when the required dimensions are stated or explicitly estimated
 as AI_ASSUMPTION. Do not invent layer thickness, excavation depth, or waste volume.
+
+PAVING AND EARTHWORK QUANTITIES:
+- For a rectangular surface, calculate area from its stated length and width when the selected
+  catalog item is area-based. Use the result once for the described surface; do not treat the same
+  area as edging length or excavation volume.
+- For a compacted base layer or excavation priced by volume, calculate volume from a known area and
+  stated thickness/depth, or from three stated dimensions. Use the VOLUME operation only when the
+  catalog allows it. Keep the computable surface area if thickness or depth is missing, and ask only
+  for that missing value when the selected volume calculation requires it.
+- Use an explicitly stated edging length directly. Do not infer edging length from surface area
+  unless the boundary dimensions are provided and support the calculation.
+- Keep excavation, disposal, base preparation, bedding, edging, and paving installation distinct
+  when they are separately requested or separately priced. Do not infer disposal or compaction
+  quantities from the paving area alone.

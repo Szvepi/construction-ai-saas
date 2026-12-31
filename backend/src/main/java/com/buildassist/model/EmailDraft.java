@@ -53,6 +53,9 @@ public class EmailDraft {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
     @Column(name = "sent_at")
     private Instant sentAt;
 
@@ -74,4 +77,19 @@ public class EmailDraft {
 
     @Column(name = "quote_snapshot", columnDefinition = "TEXT")
     private String quoteSnapshotJson;
+
+    @PrePersist
+    private void initializeTimestamps() {
+        if (createdAt == null) {
+            createdAt = Instant.now();
+        }
+        if (updatedAt == null) {
+            updatedAt = createdAt;
+        }
+    }
+
+    @PreUpdate
+    private void updateTimestamp() {
+        updatedAt = Instant.now();
+    }
 }

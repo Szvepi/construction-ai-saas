@@ -27,8 +27,7 @@ public final class StandardCalculationInference {
         }
         return inputs.stream()
                 .filter(Objects::nonNull)
-                .filter(input -> input.source() == InputSource.CUSTOMER_EMAIL
-                        || input.source() == InputSource.CUSTOMER_SUPPLEMENT)
+                .filter(input -> input.source().isProvidedText())
                 .filter(input -> !legacyCeilingMatch || isRoomArea(input))
                 .filter(input -> input.value() != null && input.approved())
                 .filter(input -> input.evidence() != null && !input.evidence().isBlank())

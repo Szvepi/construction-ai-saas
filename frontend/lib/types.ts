@@ -3,6 +3,7 @@ export type EmailSummary = {
   subject: string;
   fromAddress: string;
   receivedAt: string;
+  modifiedAt: string;
   replied: boolean;
   category: "QUOTE_REQUEST" | "SPAM" | "OTHER" | "CLASSIFICATION_REVIEW" | "UNCLASSIFIED";
   draftStatus: "DRAFT" | "PENDING_REVIEW" | "READY" | "SENT" | null;
@@ -22,6 +23,10 @@ export type EmailSearchResponse = {
   totalPages: number;
   categoryCounts: Record<EmailSummary["category"], number>;
   reviewCount: number;
+  quoteLifecycleCounts: Record<
+    "QUOTE_IN_PROGRESS" | "QUOTE_SENT" | "QUOTE_ACCEPTED" | "QUOTE_REJECTED",
+    number
+  >;
 };
 
 export type EmailDetail = EmailSummary & {
@@ -57,6 +62,8 @@ export type CalculationStatus = "VALID" | "ESTIMATE" | "NEEDS_INPUT" | "NEEDS_RE
 export type WorkRecognitionStatus = "MAPPED" | "PARTIALLY_MAPPED" | "UNMAPPED" | "NEEDS_REVIEW";
 export type SettlementMode = "MATERIAL_AND_LABOR" | "LABOR_ONLY" | "CUSTOMER_SUPPLIED_MATERIAL";
 export type CalculationInputSource =
+  | "CUSTOMER_DESCRIPTION"
+  | "CONTRACTOR_NOTE"
   | "CUSTOMER_EMAIL"
   | "CUSTOMER_SUPPLEMENT"
   | "CATALOG_DEFAULT"
@@ -270,7 +277,7 @@ export type CoverageWorkItem = {
   workId: string;
   name: string;
   explanation: string;
-  source: "EMAIL" | "ADDITIONAL_INFO" | "UNKNOWN";
+  source: "CUSTOMER_DESCRIPTION" | "CONTRACTOR_NOTE" | "UNKNOWN";
   quantity: number | null;
   unit: string | null;
   status: CoverageStatus;

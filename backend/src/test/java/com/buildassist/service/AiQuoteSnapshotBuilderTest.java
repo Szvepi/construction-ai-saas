@@ -90,13 +90,145 @@ class AiQuoteSnapshotBuilderTest {
                 extraction(proposal), List.of(catalogItem), email, null);
 
         DraftQuoteSnapshot.QuoteWorkSnapshot work = result.snapshot().workItems().getFirst();
-        assertEquals(InputSource.CUSTOMER_EMAIL, work.source());
+        assertEquals(InputSource.CUSTOMER_DESCRIPTION, work.source());
         assertEquals(evidence, work.sourceEvidence());
         assertEquals(new BigDecimal("18"), work.customerRequestedQuantity().value());
         assertEquals(WorkRecognitionStatus.MAPPED, work.recognitionStatus());
         assertEquals(CalculationStatus.VALID,
                 result.snapshot().lineItems().getFirst().calculationResult().status());
         assertTrue(result.reviewWarnings().isEmpty());
+    }
+
+    @Test
+    void verifiesContractorNoteEvidenceAgainstContractorNotesOnly() {
+        String jobDescription = "Kérem a fürdőszoba burkolását.";
+        String contractorNote = "A burkolandó felület 12 m².";
+        CatalogItem catalogItem = item(90L, "Burkolás", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.WorkProposal proposal = new AiQuoteDtos.WorkProposal(
+                "bathroom-tiling", "Fürdőszoba burkolása", true, "CONTRACTOR_NOTE",
+                contractorNote, new BigDecimal("12"), "m2", "MATERIAL_AND_LABOR", null,
+                null, List.of(line("bathroom-tiling-line", 90L,
+                        List.of(input("area", "12", "m2", "CONTRACTOR_NOTE", contractorNote)),
+                        List.of(step("direct", "DIRECT", List.of("area"), "m2")),
+                        "direct", null, null)), List.of(), List.of());
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(proposal), List.of(catalogItem), jobDescription, contractorNote);
+
+        DraftQuoteSnapshot.QuoteWorkSnapshot work = result.snapshot().workItems().getFirst();
+        assertEquals(InputSource.CONTRACTOR_NOTE, work.source());
+        assertEquals(contractorNote, work.sourceEvidence());
+        assertEquals(new BigDecimal("12"), work.customerRequestedQuantity().value());
+        assertEquals(CalculationStatus.VALID,
+                result.snapshot().lineItems().getFirst().calculationResult().status());
+    }
+
+    @Test
+    void unrelatedWorkMissingParameterDoesNotBlockDirectLaborQuantity() {
+        String email = "Lépcsőház festés 60 m2.";
+        CatalogItem labor = item(89L, "Falfestési munkadíj", "m2", CatalogItemType.LABOR,
+                "2000", null, "800", directConfig());
+        AiQuoteDtos.LineProposal line = directLine(
+                "labor", 89L, "area", "60", "m2", email, "m2");
+        AiQuoteDtos.WorkProposal baseWork = work(
+                "stairs", "Lépcsőház festése", email, new BigDecimal("60"), "m2", List.of(line));
+        AiQuoteDtos.WorkProposal workWithMissingCoverage = new AiQuoteDtos.WorkProposal(
+                baseWork.workRef(), baseWork.description(), baseWork.explicitlyRequested(),
+                baseWork.source(), baseWork.sourceEvidence(), baseWork.requestedQuantity(),
+                baseWork.requestedUnit(), baseWork.settlementMode(), baseWork.settlementEvidence(),
+                baseWork.explanation(), baseWork.proposedLines(),
+                List.of(new AiQuoteDtos.MissingParameter(
+                        "coverage", "m2/l", "A fedőképesség értéke hiányzik.")),
+                baseWork.assumptions(), baseWork.clarificationQuestions());
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(workWithMissingCoverage), List.of(labor), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot laborLine = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.VALID, laborLine.calculationResult().status());
+        assertDecimal("60", laborLine.requiredQuantity().value());
+        assertTrue(laborLine.calculationPlan().inputs().stream()
+                .noneMatch(input -> input.id().equals("coverage")));
+    }
+
+    @Test
+    void rebuildsMalformedPaintMaterialPlanFromVerifiedAreaAndCatalogCoverage() {
+        String email = "Lépcsőház festés 60 m2.";
+        Map<String, CatalogParameterDefault> paintDefaults = Map.of(
+                "coverage", new CatalogParameterDefault(
+                        new BigDecimal("4"), "m2/l", InputSource.CATALOG_DEFAULT),
+                "package_size", new CatalogParameterDefault(
+                        new BigDecimal("10"), "l", InputSource.CATALOG_DEFAULT));
+        CatalogItem paint = item(88L, "Festékanyag", "l", CatalogItemType.MATERIAL,
+                "500", "250", null, config(Set.of(CalculationOperation.DIVIDE), paintDefaults, null));
+        AiQuoteDtos.LineProposal malformedPlan = line(
+                "paint", 88L,
+                List.of(input("area", "60", "m2", "CUSTOMER_EMAIL", email)),
+                List.of(), "", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "stairs", "Lépcsőház festése", email, new BigDecimal("60"), "m2",
+                List.of(malformedPlan));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(paint), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot paintLine = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.VALID, paintLine.calculationResult().status());
+        assertDecimal("15", paintLine.requiredQuantity().value());
+        assertEquals(QuantityUnit.LITER, paintLine.requiredQuantity().unit());
+        assertEquals("miraRequiredMaterial", paintLine.calculationPlan().outputReference());
+    }
+
+    @Test
+    void doesNotTreatRequestedAreaAsMaterialQuantityWithoutConfiguredCoverage() {
+        String email = "Lépcsőház festés 60 m2.";
+        CatalogItem paint = item(87L, "Festékanyag", "l", CatalogItemType.MATERIAL,
+                "500", "250", null, config(Set.of(CalculationOperation.DIVIDE), Map.of(), null));
+        AiQuoteDtos.LineProposal malformedPlan = line(
+                "paint", 87L,
+                List.of(input("area", "60", "m2", "CUSTOMER_EMAIL", email)),
+                List.of(), "", null, null);
+        AiQuoteDtos.WorkProposal work = work(
+                "stairs", "Lépcsőház festése", email, new BigDecimal("60"), "m2",
+                List.of(malformedPlan));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(work), List.of(paint), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot paintLine = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.INVALID, paintLine.calculationResult().status());
+        assertNull(paintLine.requiredQuantity());
+    }
+
+    @Test
+    void doesNotFallbackWhenMaterialLayerCountIsExplicitlyMissing() {
+        String email = "Lépcsőház festés 60 m2.";
+        Map<String, CatalogParameterDefault> paintDefaults = Map.of(
+                "coverage", new CatalogParameterDefault(
+                        new BigDecimal("4"), "m2/l", InputSource.CATALOG_DEFAULT));
+        CatalogItem paint = item(86L, "Festékanyag", "l", CatalogItemType.MATERIAL,
+                "500", "250", null, config(Set.of(CalculationOperation.DIVIDE), paintDefaults, null));
+        AiQuoteDtos.LineProposal malformedPlan = line(
+                "paint", 86L,
+                List.of(input("area", "60", "m2", "CUSTOMER_EMAIL", email)),
+                List.of(), "", null, null);
+        AiQuoteDtos.WorkProposal baseWork = work(
+                "stairs", "Lépcsőház festése", email, new BigDecimal("60"), "m2",
+                List.of(malformedPlan));
+        AiQuoteDtos.WorkProposal workWithMissingLayers = new AiQuoteDtos.WorkProposal(
+                baseWork.workRef(), baseWork.description(), baseWork.explicitlyRequested(),
+                baseWork.source(), baseWork.sourceEvidence(), baseWork.requestedQuantity(),
+                baseWork.requestedUnit(), baseWork.settlementMode(), baseWork.settlementEvidence(),
+                baseWork.explanation(), baseWork.proposedLines(),
+                List.of(new AiQuoteDtos.MissingParameter(
+                        "layers", "db", "A festési rétegek száma hiányzik.")),
+                baseWork.assumptions(), baseWork.clarificationQuestions());
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(workWithMissingLayers), List.of(paint), email, null);
+
+        assertNull(result.snapshot().lineItems().getFirst().requiredQuantity());
     }
 
     @Test
@@ -915,7 +1047,7 @@ class AiQuoteSnapshotBuilderTest {
             String requestedUnit,
             List<AiQuoteDtos.LineProposal> lines) {
         return new AiQuoteDtos.WorkProposal(
-                ref, description, true, "CUSTOMER_EMAIL", evidence,
+                ref, description, true, "CUSTOMER_DESCRIPTION", evidence,
                 requestedQuantity, requestedUnit, "MATERIAL_AND_LABOR", null,
                 ref, lines, List.of(), List.of());
     }
@@ -930,7 +1062,7 @@ class AiQuoteSnapshotBuilderTest {
             String lineRef, Long catalogId, String inputId, String value, String inputUnit,
             String evidence, String outputUnit) {
         return line(lineRef, catalogId,
-                List.of(input(inputId, value, inputUnit, "CUSTOMER_EMAIL", evidence)),
+                List.of(input(inputId, value, inputUnit, "CUSTOMER_DESCRIPTION", evidence)),
                 List.of(step("direct", "DIRECT", List.of(inputId), outputUnit)),
                 "direct", null, null);
     }

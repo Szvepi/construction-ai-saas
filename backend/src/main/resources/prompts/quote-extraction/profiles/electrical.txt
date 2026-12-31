@@ -2,3 +2,17 @@ For electrical work, distinguish device counts (sockets, switches, fixtures), in
 distribution-board work, and cable or conduit routes. Use counts for stated devices and use route
 length only when supplied or clearly estimated as AI_ASSUMPTION. Never invent cable lengths,
 hidden wiring routes, circuit capacity, or electrical specifications.
+
+ELECTRICAL QUANTITIES AND SCOPE:
+- Match the stated quantity to the catalog unit: a count of devices is not automatically the count
+  of installation points, circuits, or connection locations. For example, several devices may share
+  one point; do not convert between these counts unless the request or catalog defines the relation.
+- Use a measured cable/conduit route length directly. Estimate it only when the route geometry is
+  explicitly described well enough to support a reviewable estimate; do not infer hidden routes from
+  room area, device count, or typical installation practice.
+- Keep distribution-board work, device installation, and route work as distinct work only when the
+  the supplied scope requests them or the catalog prices them separately. Do not add unrequested circuits,
+  protective devices, or cable specifications.
+- If a selected catalog calculation requires a cable type, circuit property, or other electrical
+  specification that is not provided, leave it missing for contractor clarification rather than
+  supplying a standard value.

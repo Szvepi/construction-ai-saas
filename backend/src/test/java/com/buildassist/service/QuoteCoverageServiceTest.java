@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,6 +219,31 @@ class QuoteCoverageServiceTest {
     }
 
     @Test
+    void manuallyPricedValidLineAutoApprovesAiReviewButInvalidRelatedLinesStillBlock() {
+        DraftQuoteSnapshot.QuoteWorkSnapshot aiReviewedWork = new DraftQuoteSnapshot.QuoteWorkSnapshot(
+                "work-a", "Konnektor szerelése", InputSource.CUSTOMER_EMAIL,
+                null, null, SettlementMode.MATERIAL_AND_LABOR,
+                WorkRecognitionStatus.NEEDS_REVIEW, null, "20 konnektor szerelése.",
+                "Az AI besorolása ellenőrizendő.", true,
+                List.of(), List.of(), List.of(), List.of());
+        DraftQuoteSnapshot.QuoteLineSnapshot manualLine = withManualPrice(
+                line("line-a", "work-a", 20, CalculationStatus.VALID));
+        DraftQuoteSnapshot snapshot = snapshot(List.of(aiReviewedWork), List.of(manualLine));
+
+        CoverageWorkItem included = service.evaluate(snapshot, List.of()).getFirst();
+
+        assertEquals(CoverageStatus.INCLUDED, included.status());
+        assertTrue(included.userConfirmed());
+
+        DraftQuoteSnapshot withInvalidRelatedLine = snapshot(
+                List.of(aiReviewedWork),
+                List.of(manualLine, line("line-invalid", "work-a", 20, CalculationStatus.INVALID)));
+        CoverageWorkItem needsReview = service.evaluate(withInvalidRelatedLine, List.of()).getFirst();
+        assertEquals(CoverageStatus.NEEDS_REVIEW, needsReview.status());
+        assertFalse(needsReview.userConfirmed());
+    }
+
+    @Test
     void explicitInclusionDoesNotOverrideInvalidCalculation() {
         DraftQuoteSnapshot snapshot = snapshot(
                 List.of(work("work-invalid", "Festési felület", 40)),
@@ -346,5 +372,19 @@ class QuoteCoverageServiceTest {
                 null, false, null, "Direct customer request.",
                 status == CalculationStatus.VALID ? BigDecimal.valueOf(quantity * 500L) : null,
                 true, null, List.of());
+    }
+
+    private DraftQuoteSnapshot.QuoteLineSnapshot withManualPrice(
+            DraftQuoteSnapshot.QuoteLineSnapshot original) {
+        return new DraftQuoteSnapshot.QuoteLineSnapshot(
+                original.lineItemId(), original.workId(), original.catalogItemId(), original.catalogItem(),
+                original.settlementMode(), original.requirements(), original.calculationPlan(),
+                original.calculationResult(), original.requiredQuantity(), original.procurementQuantity(),
+                original.customerChargeQuantity(), original.userOverrideQuantity(),
+                original.assumptionsApproved(), original.approvedFingerprint(), original.explanation(),
+                original.netLineTotal(), original.chargeable(), original.procurementPackageCount(),
+                original.assumptions(), original.procurementOutputReference(),
+                original.procurementPackageCountReference(), new BigDecimal("500"),
+                "Kézzel megadott ajánlati ár", true);
     }
 }

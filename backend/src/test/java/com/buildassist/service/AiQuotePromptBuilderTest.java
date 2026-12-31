@@ -46,36 +46,49 @@ class AiQuotePromptBuilderTest {
     }
 
     @Test
+    void sharedMeasurementAndCalculationGuidanceAppliesToEveryTradeProfile() {
+        String[] sharedRules = {
+                "Interpret dimensions written in ordinary prose, including decimal commas.",
+                "Check both the job description and contractor notes before treating a value as missing",
+                "Preserve any quantity that can already be calculated for the selected line",
+                "Do not request a quantity breakdown unless it is needed to calculate the selected quote line",
+                "represent the numeric estimate as an AI_ASSUMPTION input",
+                "Use an explicitly stated total quantity for the complete described scope only once"
+        };
+
+        for (TradeProfile profile : TradeProfile.values()) {
+            String prompt = promptBuilder.buildSystemPrompt(profile, "FORMAT")
+                    .replaceAll("\\s+", " ");
+            assertTrue(prompt.contains("CUSTOMER_DESCRIPTION"), profile.id());
+            assertTrue(prompt.contains("CONTRACTOR_NOTE"), profile.id());
+            assertFalse(prompt.contains("CUSTOMER_EMAIL"), profile.id());
+            assertFalse(prompt.contains("CUSTOMER_SUPPLEMENT"), profile.id());
+            assertFalse(prompt.contains("EMAIL BODY"), profile.id());
+            for (String sharedRule : sharedRules) {
+                assertTrue(prompt.contains(sharedRule), profile.id() + ": " + sharedRule);
+                if (profile == TradeProfile.PAINTING) {
+                    assertEquals(1, countOccurrences(prompt, sharedRule),
+                            "The painting profile must not repeat shared guidance: " + sharedRule);
+                }
+            }
+        }
+    }
+
+    @Test
     void paintingGuidanceSelectsOneRelevantCatalogItemForCombinedAreas() {
         String paintingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PAINTING, "FORMAT");
         String normalizedPaintingPrompt = paintingPrompt.replaceAll("\\s+", " ");
         String generalPrompt = promptBuilder.buildSystemPrompt(TradeProfile.GENERAL, "FORMAT");
 
         assertTrue(normalizedPaintingPrompt.contains(
-                "kb 45 m2 a két szoba összesen, mennyezettel együtt"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "select the single most relevant item with a compatible unit"));
+                "if one compatible catalog item covers the combined task"));
         assertTrue(normalizedPaintingPrompt.contains(
                 "add their estimated areas once for that line"));
         assertTrue(normalizedPaintingPrompt.contains(
-                "choose the more relevant single item"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "Do not add a review warning or clarification just to tell the contractor"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "Create separate lines for different surfaces only when the customer explicitly asks"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "\"4 méter hosszú, 2,7 magas\" provides a length of 4 m and a height of 2.7 m"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "cite the full exact phrase \"4 méter hosszú, 2,7 magas\" as evidence"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "Never ask again for a dimension already stated in either source"));
+                "Create separate lines for wall and ceiling only when the supplied scope asks"));
         assertTrue(normalizedPaintingPrompt.contains("calculate its gross area as length x height"));
         assertTrue(normalizedPaintingPrompt.contains(
                 "a 4 m by 2.7 m partition has a gross area of 10.8 m2"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "Do not leave a computable partition area only in an explanation or clarification"));
-        assertTrue(normalizedPaintingPrompt.contains(
-                "keep that quantity even if another detail needed for the full quote is missing"));
         assertTrue(normalizedPaintingPrompt.contains(
                 "assume board on both faces when the number of faces is unspecified"));
         assertTrue(normalizedPaintingPrompt.contains("Calculate requested cavity insulation area once"));
@@ -91,18 +104,58 @@ class AiQuotePromptBuilderTest {
         assertTrue(normalizedPaintingPrompt.contains(
                 "do not deduct ordinary door or window openings"));
         assertTrue(normalizedPaintingPrompt.contains(
-                "Represent the resulting numeric wall area as an AI_ASSUMPTION input"));
-        assertTrue(normalizedPaintingPrompt.contains(
                 "30 m2 of floor area with a 2.7 m ceiling height is about 59.2 m2 of walls"));
         assertTrue(normalizedPaintingPrompt.contains(
                 "0.8 m by 2.0 m door leaf, both faces (3.2 m2 per door)"));
-        assertTrue(normalizedPaintingPrompt.contains("Explicit customer dimensions, quantities"));
+        assertTrue(normalizedPaintingPrompt.contains("Explicit dimensions, quantities, layer counts"));
         assertFalse(generalPrompt.contains("square-equivalent room"));
         assertFalse(generalPrompt.contains("include the ceiling by default"));
         assertFalse(generalPrompt.contains("3.2 m2 per door"));
         assertFalse(generalPrompt.contains("DRYWALL PARTITION ESTIMATES"));
         assertTrue(generalPrompt.contains("Keep descriptions factual and trade-neutral."));
-        assertFalse(generalPrompt.contains("kb 45 m2 a két szoba összesen, mennyezettel együtt"));
+        assertFalse(generalPrompt.contains("For a room-level request that includes both wall and ceiling painting"));
+    }
+
+    @Test
+    void nonPaintingProfilesIncludeTradeSpecificQuantityBoundaries() {
+        String pavingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PAVING, "FORMAT")
+                .replaceAll("\\s+", " ");
+        String electricalPrompt = promptBuilder.buildSystemPrompt(TradeProfile.ELECTRICAL, "FORMAT")
+                .replaceAll("\\s+", " ");
+        String plumbingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PLUMBING, "FORMAT")
+                .replaceAll("\\s+", " ");
+        String masonryPrompt = promptBuilder.buildSystemPrompt(TradeProfile.MASONRY, "FORMAT")
+                .replaceAll("\\s+", " ");
+        String tilingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.TILING, "FORMAT")
+                .replaceAll("\\s+", " ");
+        String generalPrompt = promptBuilder.buildSystemPrompt(TradeProfile.GENERAL, "FORMAT");
+
+        assertTrue(pavingPrompt.contains("calculate volume from a known area and stated thickness/depth"));
+        assertTrue(pavingPrompt.contains("Do not infer edging length from surface area"));
+        assertTrue(electricalPrompt.contains("a count of devices is not automatically the count"));
+        assertTrue(electricalPrompt.contains("do not infer hidden routes from room area, device count"));
+        assertTrue(plumbingPrompt.contains("does not establish the number of faucets, outlets, or connection points"));
+        assertTrue(plumbingPrompt.contains("do not derive hidden pipe lengths from fixture counts"));
+        assertTrue(masonryPrompt.contains("calculate face area from stated length and height"));
+        assertTrue(masonryPrompt.contains("Use gross area when an opening is mentioned without dimensions"));
+        assertTrue(tilingPrompt.contains("A stated floor area does not establish the wall-tile area"));
+        assertTrue(tilingPrompt.contains("Do not assume that all walls or the entire room require waterproofing"));
+
+        assertFalse(generalPrompt.contains("PAVING AND EARTHWORK QUANTITIES"));
+        assertFalse(generalPrompt.contains("ELECTRICAL QUANTITIES AND SCOPE"));
+        assertFalse(generalPrompt.contains("PLUMBING AND BUILDING-SERVICES QUANTITIES"));
+        assertFalse(generalPrompt.contains("MASONRY AND STRUCTURAL QUANTITIES"));
+        assertFalse(generalPrompt.contains("TILING SCOPE AND QUANTITIES"));
+    }
+
+    private int countOccurrences(String value, String search) {
+        int count = 0;
+        int index = 0;
+        while ((index = value.indexOf(search, index)) >= 0) {
+            count++;
+            index += search.length();
+        }
+        return count;
     }
 
     @Test

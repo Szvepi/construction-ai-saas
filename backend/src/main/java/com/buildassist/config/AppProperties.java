@@ -15,6 +15,7 @@ public class AppProperties {
     private final QuoteEmail quoteEmail = new QuoteEmail();
     private final EmailClassification emailClassification = new EmailClassification();
     private final OpenAi openAi = new OpenAi();
+    private final Groq groq = new Groq();
     private final Auth auth = new Auth();
     private String frontendUrl;
 
@@ -74,6 +75,12 @@ public class AppProperties {
     @Data
     public static class OpenAi {
         private String apiKey;
+    }
+
+    @Data
+    public static class Groq {
+        private String apiKey;
+        private String transcriptionModel = "whisper-large-v3";
     }
 
     @Data

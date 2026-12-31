@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import type {MouseEvent} from "react";
+import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {useRouter} from "next/navigation";
 import {ApiError, apiFetch} from "@/lib/api";
 import {getSenderInitial} from "@/lib/email";
@@ -16,12 +16,14 @@ type Props = {
 };
 
 type CategoryFilter = "" | EmailSummary["category"];
+type SortBy = "modifiedAt" | "receivedAt";
 type SearchState = {
     q: string;
     category: CategoryFilter;
-    draftStatus: "" | "REVIEW";
+    draftStatus: "" | "REVIEW" | "QUOTE_IN_PROGRESS" | "QUOTE_SENT" | "QUOTE_ACCEPTED" | "QUOTE_REJECTED";
     page: number;
     size: number;
+    sortBy: SortBy;
     direction: "asc" | "desc";
 };
 type Tab = {
@@ -33,11 +35,14 @@ type Tab = {
 };
 
 const PAGE_SIZE = 25;
-const CATEGORY_MAP: Record<EmailSummary["category"], {label: string; className: string}> = {
+const CATEGORY_MAP: Record<EmailSummary["category"], { label: string; className: string }> = {
     QUOTE_REQUEST: {label: "Ajánlatkérés", className: "border-blue-100 bg-blue-50 text-blue-700"},
     OTHER: {label: "Egyéb", className: "border-slate-200 bg-slate-100 text-slate-700"},
     SPAM: {label: "Spam", className: "border-rose-100 bg-rose-50 text-rose-700"},
-    CLASSIFICATION_REVIEW: {label: "Besorolás ellenőrzése", className: "border-violet-100 bg-violet-50 text-violet-700"},
+    CLASSIFICATION_REVIEW: {
+        label: "Besorolás ellenőrzése",
+        className: "border-violet-100 bg-violet-50 text-violet-700"
+    },
     UNCLASSIFIED: {label: "Nincs végleges besorolás", className: "border-sky-100 bg-sky-50 text-sky-700"},
 };
 const DRAFT_STATUS_MAP = {
@@ -57,22 +62,32 @@ function readSearchState(showGmailCategories: boolean): SearchState {
     const rawPage = Number(params.get("page"));
     const rawSize = Number(params.get("size"));
     const requestedCategory = params.get("category");
+    const requestedDraftStatus = params.get("draftStatus");
+    const requestedSortBy = params.get("sortBy");
     const direction = params.get("direction");
     const category: CategoryFilter = requestedCategory === "QUOTE_REQUEST"
-        || requestedCategory === "OTHER"
-        || requestedCategory === "SPAM"
-        || requestedCategory === "CLASSIFICATION_REVIEW"
+    || requestedCategory === "OTHER"
+    || requestedCategory === "SPAM"
+    || requestedCategory === "CLASSIFICATION_REVIEW"
         ? requestedCategory
         : "";
     const gmailOnlyCategory = category === "OTHER"
         || category === "SPAM"
         || category === "CLASSIFICATION_REVIEW";
+    const draftStatus: SearchState["draftStatus"] = requestedDraftStatus === "REVIEW"
+    || requestedDraftStatus === "QUOTE_IN_PROGRESS"
+    || requestedDraftStatus === "QUOTE_SENT"
+    || requestedDraftStatus === "QUOTE_ACCEPTED"
+    || requestedDraftStatus === "QUOTE_REJECTED"
+        ? requestedDraftStatus
+        : "";
     return {
         q: params.get("q") ?? "",
         category: gmailOnlyCategory && !showGmailCategories ? "" : category,
-        draftStatus: params.get("draftStatus") === "REVIEW" ? "REVIEW" : "",
+        draftStatus,
         page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
         size: Number.isInteger(rawSize) && rawSize >= 1 && rawSize <= 100 ? rawSize : PAGE_SIZE,
+        sortBy: requestedSortBy === "receivedAt" ? "receivedAt" : "modifiedAt",
         direction: direction === "asc" ? "asc" : "desc",
     };
 }
@@ -84,6 +99,7 @@ function toQueryString(state: SearchState): string {
     if (state.draftStatus) params.set("draftStatus", state.draftStatus);
     if (state.page > 0) params.set("page", String(state.page));
     if (state.size !== PAGE_SIZE) params.set("size", String(state.size));
+    if (state.sortBy !== "modifiedAt") params.set("sortBy", state.sortBy);
     if (state.direction !== "desc") params.set("direction", state.direction);
     return params.toString();
 }
@@ -106,7 +122,7 @@ function totalCategoryCount(response: EmailSearchResponse): number {
 export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpdated}: Props) {
     const router = useRouter();
     const [searchState, setSearchState] = useState<SearchState>({
-        q: "", category: "", draftStatus: "", page: 0, size: PAGE_SIZE, direction: "desc",
+        q: "", category: "", draftStatus: "", page: 0, size: PAGE_SIZE, sortBy: "modifiedAt", direction: "desc",
     });
     const [searchInput, setSearchInput] = useState("");
     const [initialized, setInitialized] = useState(false);
@@ -132,6 +148,7 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
             setSearchState(next);
             setSearchInput(next.q);
         }
+
         window.addEventListener("popstate", restoreFromUrl);
         return () => window.removeEventListener("popstate", restoreFromUrl);
     }, [showGmailCategories]);
@@ -183,29 +200,86 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
     const tabs = useMemo<Tab[]>(() => {
         const availableTabs: Tab[] = [
             {id: "all", label: "Összes", count: totalCategoryCount, category: "", draftStatus: ""},
-            {id: "quotes", label: "Ajánlatkérések", count: (data) => data.categoryCounts.QUOTE_REQUEST ?? 0, category: "QUOTE_REQUEST", draftStatus: ""},
-            {id: "review", label: "Ellenőrzésre vár", count: (data) => data.reviewCount ?? 0, category: "", draftStatus: "REVIEW"},
+            {
+                id: "in-progress",
+                label: "Folyamatban",
+                count: (data) => data.quoteLifecycleCounts.QUOTE_IN_PROGRESS ?? 0,
+                category: "QUOTE_REQUEST",
+                draftStatus: "QUOTE_IN_PROGRESS",
+            },
+            {
+                id: "sent",
+                label: "Elküldve",
+                count: (data) => data.quoteLifecycleCounts.QUOTE_SENT ?? 0,
+                category: "QUOTE_REQUEST",
+                draftStatus: "QUOTE_SENT",
+            },
+            {
+                id: "accepted",
+                label: "Elfogadott",
+                count: (data) => data.quoteLifecycleCounts.QUOTE_ACCEPTED ?? 0,
+                category: "QUOTE_REQUEST",
+                draftStatus: "QUOTE_ACCEPTED",
+            },
+            {
+                id: "rejected",
+                label: "Elutasított",
+                count: (data) => data.quoteLifecycleCounts.QUOTE_REJECTED ?? 0,
+                category: "QUOTE_REQUEST",
+                draftStatus: "QUOTE_REJECTED",
+            },
+            {
+                id: "review",
+                label: "Ellenőrzésre vár",
+                count: (data) => data.reviewCount ?? 0,
+                category: "",
+                draftStatus: "REVIEW"
+            },
         ];
         if (showGmailCategories) {
             availableTabs.push(
-                {id: "classification-review", label: "Besorolás ellenőrzése", count: (data) => data.categoryCounts.CLASSIFICATION_REVIEW ?? 0, category: "CLASSIFICATION_REVIEW", draftStatus: ""},
-                {id: "other", label: "Egyéb", count: (data) => data.categoryCounts.OTHER ?? 0, category: "OTHER", draftStatus: ""},
-                {id: "spam", label: "Spam", count: (data) => data.categoryCounts.SPAM ?? 0, category: "SPAM", draftStatus: ""},
+                {
+                    id: "classification-review",
+                    label: "Besorolás ellenőrzése",
+                    count: (data) => data.categoryCounts.CLASSIFICATION_REVIEW ?? 0,
+                    category: "CLASSIFICATION_REVIEW",
+                    draftStatus: ""
+                },
+                {
+                    id: "other",
+                    label: "Egyéb",
+                    count: (data) => data.categoryCounts.OTHER ?? 0,
+                    category: "OTHER",
+                    draftStatus: ""
+                },
+                {
+                    id: "spam",
+                    label: "Spam",
+                    count: (data) => data.categoryCounts.SPAM ?? 0,
+                    category: "SPAM",
+                    draftStatus: ""
+                },
             );
         }
         return availableTabs;
     }, [showGmailCategories]);
     const activeTab = searchState.draftStatus === "REVIEW"
         ? "review"
-        : searchState.category === "QUOTE_REQUEST"
-            ? "quotes"
-            : searchState.category === "CLASSIFICATION_REVIEW"
-                ? "classification-review"
-            : searchState.category === "OTHER"
-                ? "other"
-                : searchState.category === "SPAM"
-                    ? "spam"
-                    : "all";
+        : searchState.draftStatus === "QUOTE_IN_PROGRESS"
+            ? "in-progress"
+            : searchState.draftStatus === "QUOTE_SENT"
+                ? "sent"
+                : searchState.draftStatus === "QUOTE_ACCEPTED"
+                    ? "accepted"
+                    : searchState.draftStatus === "QUOTE_REJECTED"
+                        ? "rejected"
+                        : searchState.category === "CLASSIFICATION_REVIEW"
+                            ? "classification-review"
+                            : searchState.category === "OTHER"
+                                ? "other"
+                                : searchState.category === "SPAM"
+                                    ? "spam"
+                                    : "all";
 
     function chooseTab(tab: Tab) {
         updateSearchState({...searchState, category: tab.category, draftStatus: tab.draftStatus, page: 0});
@@ -263,7 +337,7 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
         setClassificationMessage(null);
         setError(null);
         try {
-            const response = await apiFetch<{queued: number}>("/api/emails/reclassify?limit=100", {
+            const response = await apiFetch<{ queued: number }>("/api/emails/reclassify?limit=100", {
                 method: "POST",
             });
             setClassificationMessage(
@@ -286,9 +360,11 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
 
     return (
         <section className="space-y-5">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.02]">
+            <div
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.02]">
                 <div className="border-b border-slate-100 px-4 pt-4 sm:px-6">
-                    <div className="flex flex-wrap gap-x-1" role="tablist" aria-label="Levelek kategóriái">
+                    <div className="flex flex-wrap gap-x-1" role="tablist"
+                         aria-label="Ajánlatok állapota és levelek kategóriái">
                         {tabs.map((tab) => {
                             const active = activeTab === tab.id;
                             return (
@@ -305,7 +381,8 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                     }`}
                                 >
                                     {tab.label}
-                                    <span className={`rounded-full px-2 py-0.5 text-xs ${active ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-500"}`}>
+                                    <span
+                                        className={`rounded-full px-2 py-0.5 text-xs ${active ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-500"}`}>
                                         {result ? tab.count(result) : "—"}
                                     </span>
                                 </button>
@@ -316,7 +393,9 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
 
                 <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                     <label className="relative block w-full sm:max-w-md">
-                        <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                        <svg
+                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                            viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                             <circle cx="11" cy="11" r="7" strokeWidth="1.8"/>
                             <path d="m16 16 4 4" strokeWidth="1.8" strokeLinecap="round"/>
                         </svg>
@@ -328,16 +407,39 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                             className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10"
                         />
                     </label>
-                    {gmailEnabled && <button
-                        type="button"
-                        onClick={() => updateSearchState({...searchState, direction: searchState.direction === "desc" ? "asc" : "desc", page: 0})}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-                    >
-                        <svg className="h-4 w-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                            <path d="M8 6v12m0 0-3-3m3 3 3-3M16 18V6m0 0-3 3m3-3 3 3" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                        </svg>
-                        {searchState.direction === "desc" ? "Legújabb elöl" : "Legrégebbi elöl"}
-                    </button>}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <label className="sr-only" htmlFor="email-sort-by">Rendezés dátuma szerint</label>
+                        <select
+                            id="email-sort-by"
+                            value={searchState.sortBy}
+                            onChange={(event) => updateSearchState({
+                                ...searchState,
+                                sortBy: event.target.value as SortBy,
+                                page: 0,
+                            })}
+                            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 outline-none focus:border-brand-300 focus:ring-4 focus:ring-brand-500/10"
+                        >
+                            <option value="modifiedAt">Módosítás dátuma</option>
+                            <option value="receivedAt">Létrehozás dátuma</option>
+                        </select>
+                        <button
+                            type="button"
+                            onClick={() => updateSearchState({
+                                ...searchState,
+                                direction: searchState.direction === "desc" ? "asc" : "desc",
+                                page: 0
+                            })}
+                            aria-label={searchState.direction === "desc" ? "Legrégebbi elöl" : "Legújabb elöl"}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                        >
+                            <svg className="h-4 w-4 text-slate-400" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" aria-hidden="true">
+                                <path d="M8 6v12m0 0-3-3m3 3 3-3M16 18V6m0 0-3 3m3-3 3 3" strokeWidth="1.7"
+                                      strokeLinecap="round" strokeLinejoin="round"/>
+                            </svg>
+                            {searchState.direction === "desc" ? "Legújabb elöl" : "Legrégebbi elöl"}
+                        </button>
+                    </div>
                     {showGmailCategories && <button
                         type="button"
                         onClick={() => void handleReclassify()}
@@ -354,14 +456,18 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                     </p>
                 )}
                 {gmailEnabled && !gmailConnected && (
-                    <div className="mx-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-6">
+                    <div
+                        className="mx-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-6">
                         Kapcsold össze a Gmail-fiókodat a levelek megjelenítéséhez.
                     </div>
                 )}
                 {error && (
-                    <div role="alert" className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:mx-6">
+                    <div role="alert"
+                         className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:mx-6">
                         <span>{error}</span>
-                        <button type="button" className="font-semibold underline underline-offset-2" onClick={() => onEmailUpdated?.(0)}>Újrapróbálás</button>
+                        <button type="button" className="font-semibold underline underline-offset-2"
+                                onClick={() => onEmailUpdated?.(0)}>Újrapróbálás
+                        </button>
                     </div>
                 )}
 
@@ -374,8 +480,10 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                         </div>
                     ) : result?.content.length === 0 ? (
                         <div className="flex min-h-64 flex-col items-center justify-center px-6 py-12 text-center">
-                            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
-                                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                            <div
+                                className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
+                                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     aria-hidden="true">
                                     <path d="M4 6.5h16v11H4z" strokeWidth="1.6" strokeLinejoin="round"/>
                                     <path d="m5 7 7 6 7-6" strokeWidth="1.6" strokeLinejoin="round"/>
                                 </svg>
@@ -389,7 +497,7 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                             ? "Itt még nincsenek ajánlatkérések"
                                             : searchState.category
                                                 ? "Ebben a kategóriában nincs elem"
-                                            : "Itt még nincsenek munkák"}
+                                                : "Itt még nincsenek munkák"}
                             </h2>
                             <p className="mt-1 max-w-sm text-sm text-slate-500">
                                 {gmailEnabled && !gmailConnected
@@ -417,46 +525,59 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                 const isOpen = openDropdown === email.id;
                                 return (
                                     <li key={email.id} className="relative">
-                                        <div className="flex min-w-0 items-center gap-3 px-4 py-4 transition hover:bg-slate-50/80 sm:gap-4 sm:px-6">
-                                            <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 sm:flex">
+                                        <div
+                                            className="flex min-w-0 items-center gap-3 px-4 py-4 transition hover:bg-slate-50/80 sm:gap-4 sm:px-6">
+                                            <div
+                                                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 sm:flex">
                                                 {getSenderInitial(email.fromAddress)}
                                             </div>
                                             <Link href={`/emails/${email.id}`} className="min-w-0 flex-1">
-                                                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                                                <div
+                                                    className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                                                     <span className="truncate text-sm font-semibold text-slate-900">
                                                         {email.fromAddress || "Ismeretlen feladó"}
                                                     </span>
-                                                    <time className="shrink-0 text-xs text-slate-400" dateTime={email.receivedAt}>
-                                                        {formatDate(email.receivedAt)}
+                                                    <time
+                                                        className="shrink-0 text-xs text-slate-400"
+                                                        dateTime={email.modifiedAt}
+                                                        title="Módosítás dátuma (szerkesztés nélkül a beérkezés dátuma)"
+                                                    >
+                                                        {formatDate(email.modifiedAt)}
                                                     </time>
                                                 </div>
                                                 <p className="mt-1 truncate text-sm text-slate-600">{email.subject || "(nincs tárgy)"}</p>
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                                    <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${categoryBadge.className}`}>
+                                                    <span
+                                                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${categoryBadge.className}`}>
                                                         {categoryBadge.label}
                                                     </span>
                                                     {email.category === "QUOTE_REQUEST" && (
-                                                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusBadge.className}`}>
+                                                        <span
+                                                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusBadge.className}`}>
                                                             {statusBadge.label}
                                                         </span>
                                                     )}
                                                     {responseBadge && (
-                                                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${responseBadge.className}`}>
+                                                        <span
+                                                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${responseBadge.className}`}>
                                                             {responseBadge.label}
                                                         </span>
                                                     )}
                                                     {email.classificationStatus === "PENDING" && (
-                                                        <span className="rounded-full border border-sky-100 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
+                                                        <span
+                                                            className="rounded-full border border-sky-100 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
                                                             Besorolásra vár
                                                         </span>
                                                     )}
                                                     {email.classificationStatus === "RETRY" && (
-                                                        <span className="rounded-full border border-amber-100 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                                                        <span
+                                                            className="rounded-full border border-amber-100 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
                                                             Újrapróbálásra vár
                                                         </span>
                                                     )}
                                                     {email.classificationStatus === "PROCESSING" && (
-                                                        <span className="rounded-full border border-sky-100 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
+                                                        <span
+                                                            className="rounded-full border border-sky-100 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
                                                             Besorolás folyamatban
                                                         </span>
                                                     )}
@@ -467,7 +588,8 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                                         </span>
                                                     )}
                                                     {email.replied && (
-                                                        <span className="rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">Válaszolt</span>
+                                                        <span
+                                                            className="rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">Válaszolt</span>
                                                     )}
                                                 </div>
                                             </Link>
@@ -484,7 +606,8 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                                                         {updatingCategoryId === email.id ? "Mentés…" : "Átsorolás"}
                                                     </button>
                                                     {isOpen && (
-                                                        <div className="absolute right-0 z-20 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/10">
+                                                        <div
+                                                            className="absolute right-0 z-20 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/10">
                                                             {categories.map((category) => (
                                                                 <button
                                                                     type="button"
@@ -546,7 +669,8 @@ export function EmailList({gmailEnabled, gmailConnected, refreshKey, onEmailUpda
                 </div>
 
                 {result && (
-                    <footer className="flex flex-col gap-3 border-t border-slate-100 px-4 py-4 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                    <footer
+                        className="flex flex-col gap-3 border-t border-slate-100 px-4 py-4 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                         <p>
                             {result.totalElements > 0
                                 ? `${firstItem}–${lastItem} megjelenítése a ${result.totalElements} levélből`

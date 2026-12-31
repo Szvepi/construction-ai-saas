@@ -81,8 +81,8 @@ public final class AiDtos {
     }
 
     public enum CoverageSource {
-        EMAIL,
-        ADDITIONAL_INFO,
+        CUSTOMER_DESCRIPTION,
+        CONTRACTOR_NOTE,
         UNKNOWN
     }
 

@@ -314,6 +314,8 @@ public class QuoteCoverageService {
                 && duplicateChargeWorkIds(snapshot, Set.of()).contains(work.workId())) {
             status = CoverageStatus.NEEDS_REVIEW;
         }
+        boolean manualLineConfirmed = decision == null && status == CoverageStatus.INCLUDED
+                && relatedLines.stream().anyMatch(this::isValidManuallyPricedLine);
         CalculationStatus calculationStatus = combinedCalculationStatus(relatedLines);
         String linkedLineId = linkedIds.isEmpty() ? null : linkedIds.getFirst();
         String explanation = work.explanation();
@@ -338,8 +340,7 @@ public class QuoteCoverageService {
                 work.customerRequestedQuantity() == null ? work.customerRequestedUnit()
                         : work.customerRequestedQuantity().unit().code(),
                 status,
-                linkedLineId,
-                decision != null && decision.userConfirmed(),
+                linkedLineId, decision != null ? decision.userConfirmed() : manualLineConfirmed,
                 linkedIds,
                 work.recognitionStatus(),
                 calculationStatus);
@@ -447,6 +448,13 @@ public class QuoteCoverageService {
                 return CoverageStatus.NEEDS_REVIEW;
             }
         }
+        if (work.recognitionStatus() == WorkRecognitionStatus.NEEDS_REVIEW
+                && !relatedLines.isEmpty()
+                && relatedLines.stream().allMatch(line ->
+                        line.calculationResult().status() == CalculationStatus.VALID)
+                && relatedLines.stream().anyMatch(this::isValidManuallyPricedLine)) {
+            return CoverageStatus.INCLUDED;
+        }
         if (work.recognitionStatus() == WorkRecognitionStatus.UNMAPPED || relatedLines.isEmpty()) {
             return CoverageStatus.MISSING;
         }
@@ -461,6 +469,13 @@ public class QuoteCoverageService {
             return CoverageStatus.NEEDS_REVIEW;
         }
         return CoverageStatus.INCLUDED;
+    }
+
+    private boolean isValidManuallyPricedLine(DraftQuoteSnapshot.QuoteLineSnapshot line) {
+        return line.userOverrideLine()
+                && line.manualNetUnitPrice() != null
+                && line.chargeable()
+                && line.calculationResult().status() == CalculationStatus.VALID;
     }
 
     private CalculationStatus combinedCalculationStatus(
@@ -498,11 +513,11 @@ public class QuoteCoverageService {
     }
 
     private CoverageSource coverageSource(com.buildassist.calculation.InputSource source) {
-        if (source == com.buildassist.calculation.InputSource.CUSTOMER_EMAIL) {
-            return CoverageSource.EMAIL;
+        if (source != null && source.isCustomerDescription()) {
+            return CoverageSource.CUSTOMER_DESCRIPTION;
         }
-        if (source == com.buildassist.calculation.InputSource.CUSTOMER_SUPPLEMENT) {
-            return CoverageSource.ADDITIONAL_INFO;
+        if (source != null && source.isContractorNote()) {
+            return CoverageSource.CONTRACTOR_NOTE;
         }
         return CoverageSource.UNKNOWN;
     }

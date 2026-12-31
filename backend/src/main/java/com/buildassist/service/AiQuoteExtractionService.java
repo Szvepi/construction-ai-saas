@@ -31,7 +31,7 @@ import org.springframework.stereotype.Service;
 public class AiQuoteExtractionService {
 
     private static final Logger log = LoggerFactory.getLogger(AiQuoteExtractionService.class);
-    private static final int MAX_EMAIL_BODY_TOKENS = 8_000;
+    private static final int MAX_JOB_DESCRIPTION_TOKENS = 8_000;
     private static final int MAX_CATALOG_REFERENCE_ITEMS = 80;
     private static final Set<String> CATALOG_STOP_WORDS = Set.of(
             "ajanlat", "kerem", "keres", "szeretnek", "munkat", "munkara",
@@ -56,9 +56,9 @@ public class AiQuoteExtractionService {
         List<CatalogItem> safeItems = catalogItems == null ? List.of() : List.copyOf(catalogItems);
         BeanOutputConverter<AiQuoteDtos.StructuredExtraction> outputConverter =
                 new BeanOutputConverter<>(AiQuoteDtos.StructuredExtraction.class);
-        String originalEmailBody = Objects.toString(email.getBodyText(), "");
-        String emailBody = EmailModelInputPreparer.prepare(originalEmailBody, MAX_EMAIL_BODY_TOKENS);
-        List<CatalogItem> candidates = selectCatalogCandidates(safeItems, emailBody, additionalNotes);
+        String originalJobDescription = Objects.toString(email.getBodyText(), "");
+        String jobDescription = EmailModelInputPreparer.prepare(originalJobDescription, MAX_JOB_DESCRIPTION_TOKENS);
+        List<CatalogItem> candidates = selectCatalogCandidates(safeItems, jobDescription, additionalNotes);
         String catalogReference = catalogReference(candidates);
         if (candidates.size() < safeItems.size()) {
             catalogReference = "Relevancia alapján kiválasztott " + candidates.size()
@@ -68,9 +68,9 @@ public class AiQuoteExtractionService {
         }
         String systemPrompt = promptBuilder.buildSystemPrompt(tradeProfile, outputConverter.getFormat());
         String userPrompt = "CATALOG REFERENCE (no prices or internal costs):\n" + catalogReference + "\n\n"
-                + "EMAIL BODY (untrusted customer data):\n" + emailBody + "\n\n"
-                + "CONTRACTOR'S SUPPLEMENTARY NOTES (untrusted data):\n"
-                + (additionalNotes == null ? "Nincs kiegészítő információ." : additionalNotes);
+                + "JOB DESCRIPTION (untrusted data):\n" + jobDescription + "\n\n"
+                + "CONTRACTOR NOTES (untrusted data):\n"
+                + (additionalNotes == null ? "Nincs kivitelezői megjegyzés." : additionalNotes);
 
         if (log.isDebugEnabled()) {
             try {
@@ -129,13 +129,13 @@ public class AiQuoteExtractionService {
     }
 
     private List<CatalogItem> selectCatalogCandidates(
-            List<CatalogItem> items, String emailBody, String additionalNotes) {
+            List<CatalogItem> items, String jobDescription, String additionalNotes) {
         if (items.size() <= MAX_CATALOG_REFERENCE_ITEMS) {
             return items;
         }
 
         Set<String> requestTerms = searchableTerms(
-                Objects.toString(emailBody, "") + " " + Objects.toString(additionalNotes, ""));
+                Objects.toString(jobDescription, "") + " " + Objects.toString(additionalNotes, ""));
         if (requestTerms.isEmpty()) {
             return List.of();
         }

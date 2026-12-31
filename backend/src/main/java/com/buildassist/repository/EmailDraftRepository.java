@@ -12,6 +12,8 @@ public interface EmailDraftRepository extends JpaRepository<EmailDraft, Long> {
 
     Optional<EmailDraft> findTopByEmailIdOrderByCreatedAtDesc(Long emailId);
 
+    Optional<EmailDraft> findTopByEmailIdOrderByUpdatedAtDescIdDesc(Long emailId);
+
     Optional<EmailDraft> findFirstByEmailIdAndStatusOrderBySentAtDescIdDesc(
             Long emailId, EmailDraft.DraftStatus status);
 

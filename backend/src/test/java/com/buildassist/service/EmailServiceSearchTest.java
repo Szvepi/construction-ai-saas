@@ -96,7 +96,7 @@ class EmailServiceSearchTest {
 
         var response = emailService.searchEmails(
                 5L, " A!B%_ ", EmailCategory.QUOTE_REQUEST,
-                "PENDING_REVIEW", 0, 25, "ASC");
+                "PENDING_REVIEW", 0, 25, "receivedAt", "ASC");
 
         assertEquals(0, response.totalElements());
         assertEquals(0, response.categoryCounts().get(EmailCategory.QUOTE_REQUEST));
@@ -113,12 +113,46 @@ class EmailServiceSearchTest {
         when(emailRepository.countSearchEmailsByCategory(8L, null)).thenReturn(List.of());
         when(emailRepository.countReviewEmails(8L, null)).thenReturn(0L);
 
-        var response = emailService.searchEmails(8L, null, null, null, 2, 25, "desc");
+        var response = emailService.searchEmails(8L, null, null, null, 2, 25, "receivedAt", "desc");
 
         assertEquals(2, response.page());
         assertEquals(25, response.size());
         assertEquals(0, response.totalElements());
         verify(emailRepository).searchEmailsDescending(eq(8L), eq(null), eq(null), eq(null), any());
+    }
+
+    @Test
+    void searchDefaultsToNewestModificationDate() {
+        when(emailRepository.searchEmailsByModifiedAtDescending(eq(8L), eq(null), eq(null), eq(null), any()))
+                .thenReturn(Page.empty(PageRequest.of(0, 25)));
+        when(emailRepository.countSearchEmailsByCategory(8L, null)).thenReturn(List.of());
+        when(emailRepository.countReviewEmails(8L, null)).thenReturn(0L);
+
+        emailService.searchEmails(8L, null, null, null, 0, 25, null, "desc");
+
+        verify(emailRepository).searchEmailsByModifiedAtDescending(eq(8L), eq(null), eq(null), eq(null), any());
+    }
+
+    @Test
+    void quoteLifecycleFilterAndCountsArePassedThrough() {
+        when(emailRepository.searchEmailsDescending(
+                eq(5L), eq(null), eq("QUOTE_REQUEST"), eq("QUOTE_ACCEPTED"), any()))
+                .thenReturn(Page.empty(PageRequest.of(0, 25)));
+        when(emailRepository.countSearchEmailsByCategory(5L, null)).thenReturn(List.of());
+        when(emailRepository.countReviewEmails(5L, null)).thenReturn(0L);
+        EmailRepository.QuoteLifecycleCount acceptedCount =
+                org.mockito.Mockito.mock(EmailRepository.QuoteLifecycleCount.class);
+        when(acceptedCount.getStatus()).thenReturn("QUOTE_ACCEPTED");
+        when(acceptedCount.getCount()).thenReturn(3L);
+        when(emailRepository.countQuoteLifecycleStatuses(5L, null)).thenReturn(List.of(acceptedCount));
+
+        var response = emailService.searchEmails(
+                5L, null, EmailCategory.QUOTE_REQUEST, "QUOTE_ACCEPTED", 0, 25, "receivedAt", "desc");
+
+        assertEquals(3L, response.quoteLifecycleCounts().get("QUOTE_ACCEPTED"));
+        assertEquals(0L, response.quoteLifecycleCounts().get("QUOTE_IN_PROGRESS"));
+        verify(emailRepository).searchEmailsDescending(
+                5L, null, "QUOTE_REQUEST", "QUOTE_ACCEPTED", PageRequest.of(0, 25));
     }
 
     @Test
@@ -129,6 +163,7 @@ class EmailServiceSearchTest {
         email.setId(42L);
         email.setGmailConnection(connection);
         email.setSource(EmailSource.GMAIL);
+        email.setEmailReceivedAt(OffsetDateTime.parse("2026-10-20T10:00:00Z"));
         when(emailRepository.findByIdAndUserId(42L, 5L)).thenReturn(Optional.of(email));
 
         EmailDraft notesDraft = new EmailDraft();
@@ -150,7 +185,7 @@ class EmailServiceSearchTest {
         when(emailRepository.countSearchEmailsByCategory(14L, "%roof%")).thenReturn(List.of());
         when(emailRepository.countReviewEmails(14L, "%roof%")).thenReturn(2L);
 
-        var response = emailService.searchEmails(14L, "roof", null, "REVIEW", 0, 25, "desc");
+        var response = emailService.searchEmails(14L, "roof", null, "REVIEW", 0, 25, "receivedAt", "desc");
 
         assertEquals(2, response.reviewCount());
         verify(emailRepository).searchEmailsDescending(14L, "%roof%", null, "REVIEW", PageRequest.of(0, 25));
@@ -165,6 +200,7 @@ class EmailServiceSearchTest {
         when(row.getSubject()).thenReturn("Test subject");
         when(row.getFromAddress()).thenReturn("sender@example.com");
         when(row.getReceivedAt()).thenReturn(receivedAt);
+        when(row.getModifiedAt()).thenReturn(receivedAt.plusSeconds(60));
         when(row.getReplied()).thenReturn(false);
         when(row.getCategory()).thenReturn("SPAM");
         when(row.getSource()).thenReturn("GMAIL");
@@ -173,22 +209,26 @@ class EmailServiceSearchTest {
         when(emailRepository.countSearchEmailsByCategory(9L, null)).thenReturn(List.of());
         when(emailRepository.countReviewEmails(9L, null)).thenReturn(0L);
 
-        var response = emailService.searchEmails(9L, null, EmailCategory.SPAM, null, 0, 25, "desc");
+        var response = emailService.searchEmails(9L, null, EmailCategory.SPAM, null, 0, 25, "receivedAt", "desc");
 
         assertEquals(OffsetDateTime.of(2026, 10, 22, 14, 15, 16, 0, ZoneOffset.UTC),
                 response.content().getFirst().receivedAt());
+        assertEquals(OffsetDateTime.of(2026, 10, 22, 14, 16, 16, 0, ZoneOffset.UTC),
+                response.content().getFirst().modifiedAt());
     }
 
     @Test
     void rejectsOutOfRangePaginationAndUnsupportedDirection() {
         assertThrows(IllegalArgumentException.class,
-                () -> emailService.searchEmails(1L, null, null, null, -1, 25, "desc"));
+                () -> emailService.searchEmails(1L, null, null, null, -1, 25, "receivedAt", "desc"));
         assertThrows(IllegalArgumentException.class,
-                () -> emailService.searchEmails(1L, null, null, null, 0, 101, "desc"));
+                () -> emailService.searchEmails(1L, null, null, null, 0, 101, "receivedAt", "desc"));
         assertThrows(IllegalArgumentException.class,
-                () -> emailService.searchEmails(1L, null, null, null, 0, 25, "receivedAt"));
+                () -> emailService.searchEmails(1L, null, null, null, 0, 25, "receivedAt", "sideways"));
         assertThrows(IllegalArgumentException.class,
-                () -> emailService.searchEmails(1L, null, null, "UNKNOWN", 0, 25, "desc"));
+                () -> emailService.searchEmails(1L, null, null, null, 0, 25, "unknown", "desc"));
+        assertThrows(IllegalArgumentException.class,
+                () -> emailService.searchEmails(1L, null, null, "UNKNOWN", 0, 25, "receivedAt", "desc"));
     }
 
     @Test

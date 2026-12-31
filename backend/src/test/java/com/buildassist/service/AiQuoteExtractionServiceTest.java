@@ -75,6 +75,10 @@ class AiQuoteExtractionServiceTest {
                 "Do not add a review warning or clarification just to tell the contractor"));
         assertTrue(userMessage.getText().contains(email.getBodyText()));
         assertTrue(userMessage.getText().contains(notes));
+        assertTrue(userMessage.getText().contains("JOB DESCRIPTION (untrusted data):"));
+        assertTrue(userMessage.getText().contains("CONTRACTOR NOTES (untrusted data):"));
+        assertFalse(userMessage.getText().contains("EMAIL BODY"));
+        assertFalse(userMessage.getText().contains("CONTRACTOR'S SUPPLEMENTARY NOTES"));
         assertTrue(userMessage.getText().contains("Test tile"));
         assertFalse(userMessage.getText().contains("9999"));
         assertFalse(systemMessage.getText().contains(email.getBodyText()));
