@@ -25,7 +25,7 @@ type Props = {
     busy: boolean;
     onAcknowledgeWarning: (warningId: string, acknowledged: boolean) => void;
     onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
-    onUpdateSettlementMode: (workId: string, mode: SettlementMode, warningId: string) => void;
+    onUpdateSettlementMode: (workId: string, mode: SettlementMode) => void;
     onResolveClarification: (clarificationId: string, action: ClarificationAction, value?: number) => void;
 };
 
@@ -92,6 +92,7 @@ export function QuoteLineReview({
         || (warning.text.includes("0 Ft") && line.chargeable && line.catalogItem?.netSellingUnitPrice === 0));
     const settlementWarning = warningsForLine.find((warning) =>
         warning.text.startsWith("Az elszámolási mód AI-javaslatát"));
+    const settlementUnresolved = work.settlementMode === "UNSPECIFIED";
     const primaryLineItem = allLineItems.find((candidate) =>
         snapshot.lineItems.some((snapshotLine) =>
             snapshotLine.lineItemId === candidate.lineItemId && snapshotLine.workId === work.workId));
@@ -179,36 +180,41 @@ export function QuoteLineReview({
                     </div>
                 </details>
 
-                {settlementWarning && isPrimaryLineForWork && (
-                    <details open={!settlementWarning.acknowledged}
+                {(settlementUnresolved || settlementWarning) && isPrimaryLineForWork && (
+                    <details open={settlementUnresolved || !settlementWarning?.acknowledged}
                              className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                         <summary className="cursor-pointer text-sm font-medium text-amber-950">
-                            {settlementWarning.acknowledged
+                            {!settlementUnresolved && settlementWarning?.acknowledged
                                 ? "Elszámolási mód ellenőrizve"
                                 : "Elszámolási mód ellenőrzése"}
                         </summary>
                         <p className="mt-2 text-xs text-amber-950">
-                            Az AI nem tudta eldönteni; válaszd ki a megfelelő módot.
+                            {settlementUnresolved
+                                ? "A forrás nem határozza meg az anyag elszámolását; válassz egy konkrét módot."
+                                : "Az AI elszámolási javaslatát ellenőrizd, majd válassz megfelelő módot."}
                         </p>
                         <label className="mt-2 block text-xs font-semibold text-amber-950">
                             Elszámolási mód
-                            <select value={settlementModeOverride ?? line.settlementMode} disabled={busy}
+                            <select value={settlementModeOverride ?? work.settlementMode} disabled={busy}
                                     onChange={(event) => {
                                         const mode = settlementModeFromValue(event.target.value);
-                                        if (mode) onUpdateSettlementMode(work.workId, mode, settlementWarning.warningId);
+                                        if (mode) onUpdateSettlementMode(work.workId, mode);
                                     }}
                                     className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800">
+                                <option value="UNSPECIFIED" disabled>Választás szükséges</option>
                                 <option value="MATERIAL_AND_LABOR">Anyag és munkadíj</option>
                                 <option value="LABOR_ONLY">Csak munkadíj</option>
                                 <option value="CUSTOMER_SUPPLIED_MATERIAL">Az ügyfél biztosítja az anyagot</option>
                             </select>
                         </label>
+                        {settlementWarning && (
                         <Button type="button" variant={settlementWarning.acknowledged ? "ghost" : "secondary"}
                                 disabled={busy} className="mt-2"
                                 onClick={() => onAcknowledgeWarning(
                                     settlementWarning.warningId, !settlementWarning.acknowledged)}>
                             {settlementWarning.acknowledged ? "Visszavonás" : "Elfogadás"}
                         </Button>
+                        )}
                     </details>
                 )}
 

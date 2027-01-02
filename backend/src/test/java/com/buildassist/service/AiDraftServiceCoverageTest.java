@@ -69,7 +69,8 @@ class AiDraftServiceCoverageTest {
     private static final Long DRAFT_ID = 81L;
     private static final Long USER_ID = 17L;
     private static final Long EMAIL_ID = 42L;
-    private static final String EMAIL_BODY = "20 konnektor szerelése.";
+    private static final String SETTLEMENT_EVIDENCE = "Az anyag és munkadíj is része az ajánlatnak.";
+    private static final String EMAIL_BODY = "20 konnektor szerelése. " + SETTLEMENT_EVIDENCE;
 
     @Mock private EmailRepository emailRepository;
     @Mock private CatalogItemRepository catalogItemRepository;
@@ -592,7 +593,7 @@ class AiDraftServiceCoverageTest {
     void mapsDistinctSameNamedUnmappedWorksAndRepeatingTheRequestIsIdempotent() throws Exception {
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(twoUnmappedSameNameWorks());
-        email.setBodyText("20 m2 festése. 35 m2 festése.");
+        setCustomerDescription("20 m2 festése. 35 m2 festése.");
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot before = analysis.quoteSnapshot();
         DraftQuoteSnapshot.QuoteWorkSnapshot first = before.workItems().get(0);
@@ -624,7 +625,7 @@ class AiDraftServiceCoverageTest {
     void manualLineResolvesOnlyItsLinkedUnmappedSuggestionForContractorReview() throws Exception {
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(twoUnmappedSameNameWorks());
-        email.setBodyText("20 m2 festése. 35 m2 festése.");
+        setCustomerDescription("20 m2 festése. 35 m2 festése.");
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
         DraftQuoteSnapshot.QuoteWorkSnapshot first = analysis.quoteSnapshot().workItems().getFirst();
         DraftQuoteSnapshot.QuoteWorkSnapshot second = analysis.quoteSnapshot().workItems().get(1);
@@ -686,7 +687,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void unmappedCrushedStoneRequiresThicknessInsteadOfTreatingAreaAsVolume() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
 
@@ -716,7 +717,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void contractorClarificationAnswersRepriceWithoutAnotherAiCallAndBlockUntilResolved() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(emailDraftRepository.findByIdForUpdate(DRAFT_ID))
                 .thenAnswer(invocation -> Optional.ofNullable(savedDraft));
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
@@ -796,7 +797,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void doesNotAskForASeparateClarificationForAnAiEstimate() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(mappedCrushedStoneEstimateExtraction());
 
@@ -815,7 +816,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void asksOnlyForAnInputThatCannotBeEstimated() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(mappedCrushedStoneEstimateWithMissingCustomerInputExtraction());
 
@@ -841,7 +842,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void unmappedCrushedStoneUsesUserThicknessAndPersistsCalculatedQuantityAndPrice() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -869,7 +870,7 @@ class AiDraftServiceCoverageTest {
     @Test
     void changingMappedThicknessRecalculatesPriceAndInvalidatesLineFingerprint() throws Exception {
         configureCrushedStoneCatalog(null);
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -911,7 +912,7 @@ class AiDraftServiceCoverageTest {
     void unmappedCrushedStoneUsesOnlyConfiguredCatalogDefaultAndShowsItForReview() throws Exception {
         configureCrushedStoneCatalog(new CatalogParameterDefault(
                 new BigDecimal("0.15"), "m", InputSource.CATALOG_DEFAULT));
-        email.setBodyText("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
+        setCustomerDescription("Kocsibeálló 45 m2, zúzottkő alapréteg szükséges.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtraction());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -940,7 +941,7 @@ class AiDraftServiceCoverageTest {
     void verifiedCustomerThicknessTakesPrecedenceOverCatalogDefault() throws Exception {
         configureCrushedStoneCatalog(new CatalogParameterDefault(
                 new BigDecimal("0.15"), "m", InputSource.CATALOG_DEFAULT));
-        email.setBodyText("Kocsibeálló 45 m2, a zúzottkő alapréteg vastagsága 20 cm.");
+        setCustomerDescription("Kocsibeálló 45 m2, a zúzottkő alapréteg vastagsága 20 cm.");
         when(aiQuoteExtractionService.extract(eq(email), eq(List.of(catalogItem)), eq(null), isNull()))
                 .thenReturn(crushedStoneExtractionWithCustomerThickness());
         DraftDtos.AnalysisResponse analysis = aiDraftService.analyzeEmail(EMAIL_ID, USER_ID);
@@ -1273,7 +1274,7 @@ class AiDraftServiceCoverageTest {
                 List.of(new AiQuoteDtos.WorkProposal(
                         "socket-work", "20 konnektor szerelése", true,
                         "CUSTOMER_EMAIL", "20 konnektor", new BigDecimal("20"), "db",
-                        "MATERIAL_AND_LABOR", null, "Az ügyfél 20 konnektort kér.",
+                        "MATERIAL_AND_LABOR", SETTLEMENT_EVIDENCE, "Az ügyfél 20 konnektort kér.",
                         List.of(new AiQuoteDtos.LineProposal(
                                 "socket-labor", catalogItem.getId(),
                                 new AiQuoteDtos.PlanProposal(
@@ -1343,7 +1344,7 @@ class AiDraftServiceCoverageTest {
         AiQuoteDtos.WorkProposal recommendation = new AiQuoteDtos.WorkProposal(
                 "extra-work", "Kábelezés ellenőrzése", false,
                 "CUSTOMER_EMAIL", "20 konnektort", BigDecimal.ONE, "db",
-                "MATERIAL_AND_LABOR", null, "Az AI kiegészítő munkaként javasolta.",
+                "MATERIAL_AND_LABOR", SETTLEMENT_EVIDENCE, "Az AI kiegészítő munkaként javasolta.",
                 List.of(new AiQuoteDtos.LineProposal(
                         "extra-line", requestedLine.catalogItemId(), requestedLine.calculationPlan(),
                         null, null, "A kapcsolódó kábelezés ellenőrzése.", List.of())),
@@ -1387,13 +1388,17 @@ class AiDraftServiceCoverageTest {
         catalogItem.setCalculationConfigJson(objectMapper.writeValueAsString(config));
     }
 
+    private void setCustomerDescription(String description) {
+        email.setBodyText(description + " " + SETTLEMENT_EVIDENCE);
+    }
+
     private AiQuoteDtos.StructuredExtraction crushedStoneExtraction() {
         return new AiQuoteDtos.StructuredExtraction(
                 "Teszt Ügyfél",
                 List.of(new AiQuoteDtos.WorkProposal(
                         "driveway", "Kocsibeálló zúzottkő alaprétege", true,
                         "CUSTOMER_EMAIL", "45 m2", new BigDecimal("45"), "m2",
-                        "MATERIAL_AND_LABOR", null, "A kocsibeálló területére alapréteg készül.",
+                        "MATERIAL_AND_LABOR", SETTLEMENT_EVIDENCE, "A kocsibeálló területére alapréteg készül.",
                         List.of(new AiQuoteDtos.LineProposal(
                                 "crushed-stone", null,
                                 new AiQuoteDtos.PlanProposal(
@@ -1595,7 +1600,7 @@ class AiDraftServiceCoverageTest {
     private AiQuoteDtos.WorkProposal unmappedWork(String ref, BigDecimal quantity) {
         return new AiQuoteDtos.WorkProposal(
                 ref, "Festés", true, "CUSTOMER_EMAIL", quantity + " m2 festése.",
-                quantity, "m2", "MATERIAL_AND_LABOR", null, "Festési munkafázis.",
+                quantity, "m2", "MATERIAL_AND_LABOR", SETTLEMENT_EVIDENCE, "Festési munkafázis.",
                 List.of(new AiQuoteDtos.LineProposal(
                         ref + "-line", null, null, null, null,
                         "Nincs még katalógushoz rendelve.", List.of())),

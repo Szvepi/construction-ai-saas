@@ -141,6 +141,19 @@ public final class DraftQuoteSnapshotValidator {
             if (line.settlementMode() == null || line.settlementMode() != work.settlementMode()) {
                 return List.of("Az ajánlati sornak a munkához tartozó elszámolási módot kell használnia.");
             }
+            if (line.settlementMode() == SettlementMode.UNSPECIFIED
+                    && (line.chargeable() || line.netLineTotal() != null
+                    || line.calculationResult() == null
+                    || line.calculationResult().status() != CalculationStatus.NEEDS_REVIEW
+                    || line.requiredQuantity() != null || line.procurementQuantity() != null
+                    || line.customerChargeQuantity() != null || line.userOverrideQuantity() != null
+                    || line.requirements().stream().anyMatch(requirement -> requirement != null
+                    && (requirement.requiredQuantity() != null
+                    || requirement.allowanceAdjustedQuantity() != null
+                    || requirement.procurementQuantity() != null
+                    || requirement.customerChargeQuantity() != null)))) {
+                return List.of("Az ismeretlen elszámolási módú sor nem tartalmazhat mennyiséget vagy árat.");
+            }
             if (line.catalogItem() != null && line.catalogItem().itemType() == null) {
                 return List.of("A rögzített katalógusadatból hiányzik a tétel típusa.");
             }

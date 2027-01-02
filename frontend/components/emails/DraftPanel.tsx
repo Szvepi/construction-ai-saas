@@ -758,11 +758,10 @@ export function DraftPanel({
     function updateSettlementMode(
         workId: string,
         settlementMode: SettlementMode,
-        warningId: string,
     ) {
         const modes = {...settlementModeOverrides, [workId]: settlementMode};
         setSettlementModeOverrides(modes);
-        void saveCoverageDecision(warningId, "INCLUDED", undefined, lineItems, modes).then((saved) => {
+        void saveCoverageDecision(workId, "NEEDS_REVIEW", undefined, lineItems, modes).then((saved) => {
             if (!saved) {
                 setSettlementModeOverrides((current) => {
                     const next = {...current};

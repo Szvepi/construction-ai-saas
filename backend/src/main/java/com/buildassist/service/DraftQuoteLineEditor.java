@@ -141,6 +141,21 @@ public final class DraftQuoteLineEditor {
                 inputs, line.calculationPlan().steps(),
                 line.calculationPlan().outputReference(), reviewReasons));
         CalculationResult result = calculator.calculate(plan);
+        if (line.settlementMode() == SettlementMode.UNSPECIFIED) {
+            List<DraftQuoteSnapshot.RequirementSnapshot> unresolved = line.requirements().stream()
+                    .map(requirement -> new DraftQuoteSnapshot.RequirementSnapshot(
+                            requirement.requirementId(), requirement.component(), null, null, null, null,
+                            requirement.netUnitCost(), requirement.directCost()))
+                    .toList();
+            CalculationResult settlementRequired = new CalculationResult(
+                    CalculationStatus.NEEDS_REVIEW, null,
+                    List.of(new com.buildassist.calculation.CalculationIssue(
+                            "SETTLEMENT_MODE_REQUIRED",
+                            "Az elszámolási mód kiválasztása szükséges a mennyiség és az ár meghatározásához.",
+                            line.lineItemId())), List.of());
+            return copy(line, plan, settlementRequired, null, null, null, null,
+                    unresolved, null, null, false, null, assumptions);
+        }
         boolean assumptionsApproved = approvalRequested
                 && inputs.stream().noneMatch(input -> input.source() == InputSource.AI_ASSUMPTION
                 && !input.approved());
@@ -215,6 +230,24 @@ public final class DraftQuoteLineEditor {
         if (line.settlementMode() == settlementMode) {
             return line;
         }
+        if (settlementMode == SettlementMode.UNSPECIFIED) {
+            List<DraftQuoteSnapshot.RequirementSnapshot> unresolved = line.requirements().stream()
+                    .map(requirement -> new DraftQuoteSnapshot.RequirementSnapshot(
+                            requirement.requirementId(), requirement.component(), null, null, null, null,
+                            requirement.netUnitCost(), requirement.directCost()))
+                    .toList();
+            return new QuoteLineSnapshot(
+                    line.lineItemId(), line.workId(), line.catalogItemId(), line.catalogItem(), settlementMode,
+                    unresolved, line.calculationPlan(), new CalculationResult(CalculationStatus.NEEDS_REVIEW, null,
+                    List.of(new com.buildassist.calculation.CalculationIssue(
+                            "SETTLEMENT_MODE_REQUIRED",
+                            "Az elszámolási mód kiválasztása szükséges a mennyiség és az ár meghatározásához.",
+                            line.lineItemId())), List.of()),
+                    null, null, null, null, line.assumptionsApproved(), line.approvedFingerprint(),
+                    line.explanation(), null, false, null, line.assumptions(),
+                    line.procurementOutputReference(), line.procurementPackageCountReference(),
+                    line.manualNetUnitPrice(), line.manualPriceReason(), line.userOverrideLine());
+        }
 
         boolean chargeable = settlementMode == SettlementMode.MATERIAL_AND_LABOR || !hasMaterial(line);
         QuoteLineSnapshot updated = new QuoteLineSnapshot(
@@ -285,6 +318,9 @@ public final class DraftQuoteLineEditor {
     public QuoteLineSnapshot applyManualQuantityOverride(
             QuoteLineSnapshot line, BigDecimal submittedQuantity) {
         Objects.requireNonNull(line, "line");
+        if (line.settlementMode() == SettlementMode.UNSPECIFIED) {
+            throw new IllegalArgumentException("Az elszámolási módot a mennyiség megadása előtt ki kell választani.");
+        }
         if (line.catalogItem() == null || submittedQuantity == null || submittedQuantity.signum() <= 0) {
             throw new IllegalArgumentException("Érvényes katalógustételhez pozitív kézi mennyiség szükséges.");
         }

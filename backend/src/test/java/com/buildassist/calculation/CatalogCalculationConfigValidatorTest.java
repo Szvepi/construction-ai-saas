@@ -41,10 +41,10 @@ class CatalogCalculationConfigValidatorTest {
         var errors = validator.validate(invalid);
 
         assertFalse(errors.isEmpty());
-        assertTrue(errors.stream().anyMatch(error -> error.contains("unknown unit")));
-        assertTrue(errors.stream().anyMatch(error -> error.contains("catalog or contractor profile")));
-        assertTrue(errors.stream().anyMatch(error -> error.contains("units must match")));
-        assertTrue(errors.stream().anyMatch(error -> error.contains("exceeds its maximum")));
+        assertTrue(errors.stream().anyMatch(error -> error.contains("mértékegysége ismeretlen")));
+        assertTrue(errors.stream().anyMatch(error -> error.contains("katalógusból vagy a vállalkozói profilból")));
+        assertTrue(errors.stream().anyMatch(error -> error.contains("azonos mértékegységet kell használnia")));
+        assertTrue(errors.stream().anyMatch(error -> error.contains("nagyobb a megengedett maximumnál")));
         assertEquals(6, errors.size());
     }
 
@@ -57,6 +57,6 @@ class CatalogCalculationConfigValidatorTest {
                 Map.of(), null, null);
 
         assertTrue(validator.validate(config).stream()
-                .anyMatch(error -> error.contains("supported numeric range")));
+                .anyMatch(error -> error.contains("kívül esik a támogatott tartományon")));
     }
 }

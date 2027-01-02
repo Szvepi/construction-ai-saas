@@ -111,6 +111,18 @@ class CostCalculationServiceTest {
     }
 
     @Test
+    void unresolvedSettlementModeCannotBePriced() {
+        CostCalculationResult result = service.calculate(new CostCalculationRequest(
+                List.of(work("unresolved", SettlementMode.UNSPECIFIED, "1", "db")),
+                List.of(), List.of(), List.of(), List.of()));
+
+        assertEquals(PricingStatus.INVALID, result.pricingStatus());
+        assertNull(result.netQuotePrice());
+        assertTrue(result.issues().stream().anyMatch(issue ->
+                issue.code().equals("SETTLEMENT_MODE_REQUIRED")));
+    }
+
+    @Test
     void rejectsCustomerSuppliedMaterialChargeAndMismatchedWorkReferences() {
         WorkItem work = work("customer-material", SettlementMode.CUSTOMER_SUPPLIED_MATERIAL, "1", "db");
         CostCalculationResult suppliedMaterial = service.calculate(new CostCalculationRequest(

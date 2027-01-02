@@ -61,9 +61,14 @@ class AiQuotePromptBuilderTest {
                     .replaceAll("\\s+", " ");
             assertTrue(prompt.contains("CUSTOMER_DESCRIPTION"), profile.id());
             assertTrue(prompt.contains("CONTRACTOR_NOTE"), profile.id());
+            assertTrue(prompt.contains("CUSTOMER_DESCRIPTION | CONTRACTOR_NOTE"), profile.id());
+            assertTrue(prompt.contains("AVAILABLE ROUNDING MODES:"), profile.id());
+            assertTrue(prompt.contains("HALF_UP, HALF_DOWN, HALF_EVEN, UNNECESSARY"), profile.id());
             assertTrue(prompt.contains("CUSTOMER_DESCRIPTION always refers to JOB DESCRIPTION"), profile.id());
             assertTrue(prompt.contains("source_evidence exactly from the corresponding supplied text"), profile.id());
             assertTrue(prompt.contains("Do not paraphrase, translate"), profile.id());
+            assertTrue(prompt.contains("settlement_mode=UNSPECIFIED"), profile.id());
+            assertTrue(prompt.contains("settlement_evidence must be an exact, contiguous quote"), profile.id());
             assertFalse(prompt.contains("customer-measured"), profile.id());
             assertFalse(prompt.contains("incoming message"), profile.id());
             assertFalse(prompt.contains("CUSTOMER_EMAIL"), profile.id());

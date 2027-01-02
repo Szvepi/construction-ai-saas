@@ -7,6 +7,7 @@ import com.buildassist.model.CatalogItem;
 import com.buildassist.model.Email;
 import com.buildassist.model.TradeProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -25,6 +26,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -40,6 +42,7 @@ public class AiQuoteExtractionService {
     private final ChatModel chatModel;
     private final ObjectMapper objectMapper;
     private final AiQuotePromptBuilder promptBuilder;
+    private final AiQuoteExtractionJsonSchema extractionJsonSchema;
     private final CatalogCalculationConfigValidator configValidator;
 
     public AiQuoteExtractionService(
@@ -47,6 +50,7 @@ public class AiQuoteExtractionService {
         this.chatModel = Objects.requireNonNull(chatModel, "chatModel");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.promptBuilder = Objects.requireNonNull(promptBuilder, "promptBuilder");
+        this.extractionJsonSchema = new AiQuoteExtractionJsonSchema(objectMapper);
         this.configValidator = new CatalogCalculationConfigValidator();
     }
 
@@ -55,7 +59,10 @@ public class AiQuoteExtractionService {
         Objects.requireNonNull(email, "email");
         List<CatalogItem> safeItems = catalogItems == null ? List.of() : List.copyOf(catalogItems);
         BeanOutputConverter<AiQuoteDtos.StructuredExtraction> outputConverter =
-                new BeanOutputConverter<>(AiQuoteDtos.StructuredExtraction.class);
+                new BeanOutputConverter<>(AiQuoteDtos.StructuredExtraction.class,
+                        objectMapper.copy()
+                                .configure(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES, true));
+        Map<String, Object> jsonSchema = extractionJsonSchema.create(outputConverter);
         String originalJobDescription = Objects.toString(email.getBodyText(), "");
         String jobDescription = EmailModelInputPreparer.prepare(originalJobDescription, MAX_JOB_DESCRIPTION_TOKENS);
         List<CatalogItem> candidates = selectCatalogCandidates(safeItems, jobDescription, additionalNotes);
@@ -66,7 +73,8 @@ public class AiQuoteExtractionService {
                     + "Ha a felsoroltak között nincs egyértelmű egyezés, jelöld a munkát beárazatlanul.\n"
                     + catalogReference;
         }
-        String systemPrompt = promptBuilder.buildSystemPrompt(tradeProfile, outputConverter.getFormat());
+        String systemPrompt = promptBuilder.buildSystemPrompt(
+                tradeProfile, extractionJsonSchema.formatInstructions(jsonSchema));
         String userPrompt = "CATALOG REFERENCE (no prices or internal costs):\n" + catalogReference + "\n\n"
                 + "JOB DESCRIPTION (untrusted data):\n" + jobDescription + "\n\n"
                 + "CONTRACTOR NOTES (untrusted data):\n"
@@ -85,9 +93,16 @@ public class AiQuoteExtractionService {
 
         try {
             String response = ChatClient.create(chatModel)
-                    .prompt(new Prompt(List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt))))
+                    .prompt(new Prompt(
+                            List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)),
+                            OpenAiChatOptions.builder()
+                                    .responseFormat(extractionJsonSchema.responseFormat(jsonSchema))
+                                    .build()))
                     .call()
                     .content();
+            if (response == null || response.isBlank()) {
+                throw new IllegalStateException("The AI returned an empty structured quote extraction.");
+            }
             AiQuoteDtos.StructuredExtraction result = outputConverter.convert(response);
             if (result == null) {
                 throw new IllegalStateException("The AI returned an empty structured quote extraction.");

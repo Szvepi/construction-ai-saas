@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DraftQuoteLineEditorTest {
 
@@ -176,6 +177,31 @@ class DraftQuoteLineEditorTest {
     }
 
     @Test
+    void unspecifiedSettlementClearsDerivedPricingAndPreventsQuantityOverrides() {
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+        DraftQuoteSnapshot.QuoteLineSnapshot priced = editor.apply(missingThicknessLine(), List.of(
+                new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                new CalculationParameter("thickness", new BigDecimal("0.15"), "m",
+                        "USER_OVERRIDE", true)), true);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot unresolved =
+                editor.applySettlementMode(priced, SettlementMode.UNSPECIFIED);
+
+        assertEquals(CalculationStatus.NEEDS_REVIEW, unresolved.calculationResult().status());
+        assertFalse(unresolved.chargeable());
+        assertNull(unresolved.requiredQuantity());
+        assertNull(unresolved.procurementQuantity());
+        assertNull(unresolved.customerChargeQuantity());
+        assertNull(unresolved.netLineTotal());
+        assertTrue(unresolved.requirements().stream().allMatch(requirement ->
+                requirement.requiredQuantity() == null
+                        && requirement.procurementQuantity() == null
+                        && requirement.customerChargeQuantity() == null));
+        assertThrows(IllegalArgumentException.class,
+                () -> editor.applyManualQuantityOverride(unresolved, new BigDecimal("10")));
+    }
+
+    @Test
     void approvalDoesNotHideMissingInputsOrInvalidCalculationPlans() {
         DraftQuoteSnapshot.QuoteLineSnapshot original = missingThicknessLine();
         DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
@@ -291,6 +317,30 @@ class DraftQuoteLineEditorTest {
 
         assertEquals(0, BigDecimal.ZERO.compareTo(
                 edited.requirements().getFirst().customerChargeQuantity().value()));
+    }
+
+    @Test
+    void resolvingCalculationInputDoesNotPriceLineWithUnspecifiedSettlement() {
+        DraftQuoteLineEditor editor = new DraftQuoteLineEditor();
+        DraftQuoteSnapshot.QuoteLineSnapshot unresolved = editor.applySettlementMode(
+                missingThicknessLine(), SettlementMode.UNSPECIFIED);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot edited = editor.applyClarification(
+                unresolved,
+                List.of(new CalculationParameter("area", new BigDecimal("45"), "m2", "CUSTOMER_EMAIL", true),
+                        new CalculationParameter("thickness", new BigDecimal("0.20"), "m",
+                                "USER_OVERRIDE", true)),
+                true, "thickness", "A rétegvastagság hiányzik.");
+
+        assertEquals(new BigDecimal("0.20"), edited.calculationPlan().inputs().get(1).value());
+        assertEquals(CalculationStatus.NEEDS_REVIEW, edited.calculationResult().status());
+        assertNull(edited.requiredQuantity());
+        assertNull(edited.procurementQuantity());
+        assertNull(edited.customerChargeQuantity());
+        assertNull(edited.netLineTotal());
+        assertFalse(edited.chargeable());
+        assertNull(edited.requirements().getFirst().requiredQuantity());
+        assertNull(edited.requirements().getFirst().customerChargeQuantity());
     }
 
     private DraftQuoteSnapshot.QuoteLineSnapshot missingThicknessLine() {

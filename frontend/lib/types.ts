@@ -60,7 +60,11 @@ export type QuoteSetupStatus = {
 
 export type CalculationStatus = "VALID" | "ESTIMATE" | "NEEDS_INPUT" | "NEEDS_REVIEW" | "INVALID";
 export type WorkRecognitionStatus = "MAPPED" | "PARTIALLY_MAPPED" | "UNMAPPED" | "NEEDS_REVIEW";
-export type SettlementMode = "MATERIAL_AND_LABOR" | "LABOR_ONLY" | "CUSTOMER_SUPPLIED_MATERIAL";
+export type SettlementMode =
+  | "MATERIAL_AND_LABOR"
+  | "LABOR_ONLY"
+  | "CUSTOMER_SUPPLIED_MATERIAL"
+  | "UNSPECIFIED";
 export type CalculationInputSource =
   | "CUSTOMER_DESCRIPTION"
   | "CONTRACTOR_NOTE"
@@ -310,6 +314,7 @@ export type FinalizeDraftRequest = {
   confirmIncomplete?: boolean;
   confirmedFingerprint?: string | null;
   expectedVersion?: number;
+  settlementModes?: Record<string, SettlementMode>;
 };
 
 export type SaveDraftRequest = {
@@ -318,6 +323,7 @@ export type SaveDraftRequest = {
   additionalNotes?: string | null;
   includeAdditionalNotes?: boolean;
   expectedVersion?: number;
+  settlementModes?: Record<string, SettlementMode>;
 };
 
 export type ClarificationAction = "PROVIDE_VALUE" | "ACCEPT_ESTIMATE" | "SITE_VISIT_REQUIRED";

@@ -39,7 +39,7 @@ type Props = {
     onApproveEstimate: (workId: string) => void;
     onAcknowledgeWarning: (warningId: string, acknowledged: boolean) => void;
     onUpdateParameter: (lineIndex: number, parameterIndex: number, value: string) => void;
-    onUpdateSettlementMode: (workId: string, mode: SettlementMode, warningId: string) => void;
+    onUpdateSettlementMode: (workId: string, mode: SettlementMode) => void;
     onResolveClarification: (
         clarificationId: string, action: ClarificationAction, value?: number
     ) => void;
@@ -590,6 +590,7 @@ export function QuoteLineItemsEditor({
                         const settlementWarning = coverageWarnings.find((warning) =>
                             warning.text.startsWith("Az elszámolási mód AI-javaslatát")
                             && workLines.some((line) => line.calculationPlan?.reviewReasons.includes(warning.text)));
+                        const settlementUnresolved = snapshotWork?.settlementMode === "UNSPECIFIED";
                         return (
                             <article key={work.workId}
                                      className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
@@ -605,10 +606,12 @@ export function QuoteLineItemsEditor({
                                         {work.status === "EXCLUDED" ? "Kihagyva" : "Tétel szükséges"}
                                     </span>
                                 </div>
-                                {settlementWarning && snapshotWork && (
+                                {(settlementUnresolved || settlementWarning) && snapshotWork && (
                                     <div className="mt-3 rounded-lg border border-amber-200 bg-white px-3 py-3">
                                         <p className="text-sm text-amber-950">
-                                            Az elszámolási mód nem volt igazolható; válaszd ki a munkához megfelelőt.
+                                            {settlementUnresolved
+                                                ? "A forrás nem határozza meg az anyag elszámolását; válassz egy konkrét módot."
+                                                : "Az AI elszámolási javaslatát ellenőrizd, majd válassz megfelelő módot."}
                                         </p>
                                         <label className="mt-2 block text-xs font-semibold text-amber-950">
                                             Elszámolási mód
@@ -617,11 +620,11 @@ export function QuoteLineItemsEditor({
                                                 disabled={busy}
                                                 onChange={(event) => {
                                                     const mode = settlementModeFromValue(event.target.value);
-                                                    if (mode) onUpdateSettlementMode(
-                                                        work.workId, mode, settlementWarning.warningId);
+                                                    if (mode) onUpdateSettlementMode(work.workId, mode);
                                                 }}
                                                 className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-sm font-normal text-slate-800"
                                             >
+                                                <option value="UNSPECIFIED" disabled>Választás szükséges</option>
                                                 <option value="MATERIAL_AND_LABOR">Anyag és munkadíj</option>
                                                 <option value="LABOR_ONLY">Csak munkadíj</option>
                                                 <option value="CUSTOMER_SUPPLIED_MATERIAL">Az ügyfél biztosítja az
@@ -629,10 +632,10 @@ export function QuoteLineItemsEditor({
                                                 </option>
                                             </select>
                                         </label>
-                                        {!settlementWarning.acknowledged && (
+                                        {settlementWarning && !settlementWarning.acknowledged && (
                                             <Button type="button" variant="secondary" disabled={busy} className="mt-2"
                                                     onClick={() => onAcknowledgeWarning(settlementWarning.warningId, true)}>
-                                                Az alapértelmezés megfelelő
+                                                A javaslatot ellenőriztem
                                             </Button>
                                         )}
                                     </div>

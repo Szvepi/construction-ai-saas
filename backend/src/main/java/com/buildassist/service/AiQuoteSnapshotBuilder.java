@@ -182,7 +182,7 @@ public final class AiQuoteSnapshotBuilder {
                     source.source(),
                     null,
                     null,
-                    SettlementMode.MATERIAL_AND_LABOR,
+                    SettlementMode.UNSPECIFIED,
                     null,
                     source.evidence(),
                     safeText(proposal.reason()),
@@ -354,8 +354,10 @@ public final class AiQuoteSnapshotBuilder {
             if (work.aiRecommendation) {
                 continue;
             }
-            domainWorks.add(new WorkItem(
-                    work.workId, work.description, work.requestedQuantity, work.settlementMode));
+            if (work.settlementMode != SettlementMode.UNSPECIFIED) {
+                domainWorks.add(new WorkItem(
+                        work.workId, work.description, work.requestedQuantity, work.settlementMode));
+            }
             for (LineBuild line : work.lineBuilds) {
                 lineSnapshots.add(line.snapshot());
                 if (!hasCalculatedQuantity(line.calculation().status())) {
@@ -429,7 +431,8 @@ public final class AiQuoteSnapshotBuilder {
                 && dependsOnMultipleCoats(proposal.calculationPlan())) {
             reviewReasons.add("A munkadíj rétegszámmal szorzott mennyiségét ellenőrizd a sorban.");
         }
-        boolean chargeable = components.stream().noneMatch(component ->
+        boolean chargeable = work.settlementMode != SettlementMode.UNSPECIFIED
+                && components.stream().noneMatch(component ->
                 component == ChargeComponent.MATERIAL
                         && work.settlementMode != SettlementMode.MATERIAL_AND_LABOR);
         if (catalogItem.getItemType() == CatalogItemType.COMBINED
@@ -466,6 +469,14 @@ public final class AiQuoteSnapshotBuilder {
                         "A katalógusban konfigurált anyagráhagyás nem építhető be a kalkulációba.",
                         proposal.lineRef());
             }
+        }
+
+        if (work.settlementMode == SettlementMode.UNSPECIFIED) {
+            calculation = new CalculationResult(CalculationStatus.NEEDS_REVIEW, null,
+                    List.of(new CalculationIssue(
+                            "SETTLEMENT_MODE_REQUIRED",
+                            "Az elszámolási mód kiválasztása szükséges a mennyiség és az ár meghatározásához.",
+                            proposal.lineRef())), List.of());
         }
 
         if (hasCalculatedQuantity(calculation.status())) {
@@ -1181,9 +1192,8 @@ public final class AiQuoteSnapshotBuilder {
             }
         }
 
-        SettlementResolution settlement = explicitlyRequested
-                ? resolveSettlement(proposal.settlementMode(), proposal.settlementEvidence(), emailBody, additionalNotes)
-                : new SettlementResolution(SettlementMode.MATERIAL_AND_LABOR, null);
+        SettlementResolution settlement = resolveSettlement(
+                proposal.settlementMode(), proposal.settlementEvidence(), emailBody, additionalNotes);
         if (settlement.issue() != null) {
             workReviewReasons.add(settlement.issue());
             warnings.add(settlement.issue());
@@ -1280,23 +1290,49 @@ public final class AiQuoteSnapshotBuilder {
     private SettlementResolution resolveSettlement(
             String modeValue, String evidence, String emailBody, String additionalNotes) {
         if (modeValue == null || modeValue.isBlank()) {
-            return new SettlementResolution(SettlementMode.MATERIAL_AND_LABOR, null);
+            return new SettlementResolution(SettlementMode.UNSPECIFIED, null);
         }
         try {
             SettlementMode mode = SettlementMode.valueOf(modeValue.trim().toUpperCase(Locale.ROOT));
-            if (mode == SettlementMode.MATERIAL_AND_LABOR) {
-                return new SettlementResolution(mode, null);
-            }
             String quoted = safeText(evidence);
-            if (containsEvidence(emailBody, quoted) || containsEvidence(additionalNotes, quoted)) {
-                return new SettlementResolution(mode, null);
+            if (mode == SettlementMode.UNSPECIFIED) {
+                return new SettlementResolution(mode, quoted == null ? null
+                        : "Az elszámolási mód AI-javaslatát nem támasztja alá ellenőrizhető szövegrész.");
             }
-            return new SettlementResolution(SettlementMode.MATERIAL_AND_LABOR,
-                    "Az elszámolási mód AI-javaslatát nem támasztja alá ellenőrizhető szövegrész.");
+            if (containsEvidence(emailBody, quoted) || containsEvidence(additionalNotes, quoted)) {
+                String supportedText = normalizeHungarian(quoted);
+                if (supportsSettlementMode(mode, supportedText)) {
+                    return new SettlementResolution(mode, null);
+                }
+            }
+            return new SettlementResolution(SettlementMode.UNSPECIFIED,
+                    "Az elszámolási mód AI-javaslatát nem támasztja alá pontosan idézett, ellenőrizhető szövegrész.");
         } catch (IllegalArgumentException exception) {
-            return new SettlementResolution(SettlementMode.MATERIAL_AND_LABOR,
+            return new SettlementResolution(SettlementMode.UNSPECIFIED,
                     "Az AI által megadott elszámolási mód érvénytelen.");
         }
+    }
+
+    private boolean supportsSettlementMode(SettlementMode mode, String evidence) {
+        return switch (mode) {
+            case UNSPECIFIED -> false;
+            case MATERIAL_AND_LABOR -> containsAny(evidence,
+                    "anyag es munkadij", "anyaggal es munkadijjal", "anyag es munkadij egyutt",
+                    "anyagkoltseggel egyutt", "az anyag benne van", "anyag is benne van",
+                    "material and labor", "materials and labor", "including material", "material included");
+            case LABOR_ONLY -> containsAny(evidence,
+                    "csak munkadij", "kizarolag munkadij", "anyag nelkul", "anyag nem resze",
+                    "munkadij anyag nelkul", "labor only", "labour only", "without materials");
+            case CUSTOMER_SUPPLIED_MATERIAL -> containsAny(evidence,
+                    "az anyagot en biztositom", "anyagot en biztositom", "az anyagot mi biztositjuk",
+                    "megrendelo biztositja az anyagot", "ugyfel biztositja az anyagot",
+                    "customer supplies the material", "customer supplied material",
+                    "materials supplied by customer");
+        };
+    }
+
+    private boolean containsAny(String text, String... phrases) {
+        return text != null && Arrays.stream(phrases).anyMatch(text::contains);
     }
 
     private boolean verifiedNumericEvidence(

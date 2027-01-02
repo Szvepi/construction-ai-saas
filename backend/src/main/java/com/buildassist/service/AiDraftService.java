@@ -607,6 +607,7 @@ public class AiDraftService {
                 .filter(item -> item.workId().equals(request.workId()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("A kiválasztott munkafázis nem található."));
+        requireResolvedSettlementMode(work);
         CatalogItem catalog = findTenantCatalogItem(userId, request.catalogItemId());
         CatalogCalculationConfig config = readCatalogConfig(catalog);
         Quantity measured = new Quantity(request.quantity(), QuantityUnit.fromCode(request.unit()));
@@ -735,6 +736,7 @@ public class AiDraftService {
                 .filter(item -> Objects.equals(item.workId(), request.workId()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("A kiválasztott munka nem található."));
+        requireResolvedSettlementMode(work);
         if (work.unmappedLines().isEmpty()) {
             QuoteLineSnapshot alreadyMapped = snapshot.lineItems().stream()
                     .filter(line -> Objects.equals(line.workId(), work.workId()))
@@ -1151,6 +1153,7 @@ public class AiDraftService {
                 throw new IllegalArgumentException("A kapcsolódó munkafázis nem található.");
             }
             work = works.get(workIndex);
+            requireResolvedSettlementMode(work);
             if (request.unmappedId() != null && (request.unmappedId().isBlank()
                     ? work.unmappedLines().isEmpty()
                     : work.unmappedLines().stream()
@@ -1618,8 +1621,17 @@ public class AiDraftService {
                 .map(QuoteWorkSnapshot::workId)
                 .collect(java.util.stream.Collectors.toSet());
         if (submittedModes.entrySet().stream().anyMatch(entry ->
-                entry.getKey() == null || entry.getValue() == null || !knownWorkIds.contains(entry.getKey()))) {
+                entry.getKey() == null || entry.getValue() == null
+                        || !knownWorkIds.contains(entry.getKey()))) {
             throw new IllegalArgumentException("Érvénytelen munkához tartozik az elszámolási mód.");
+        }
+        Map<String, SettlementMode> currentModes = snapshot.workItems().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        QuoteWorkSnapshot::workId, QuoteWorkSnapshot::settlementMode));
+        if (submittedModes.entrySet().stream().anyMatch(entry ->
+                entry.getValue() == SettlementMode.UNSPECIFIED
+                        && currentModes.get(entry.getKey()) != SettlementMode.UNSPECIFIED)) {
+            throw new IllegalArgumentException("Válassz konkrét elszámolási módot a munka mentéséhez.");
         }
 
         Map<String, SettlementMode> changedModes = new HashMap<>();
@@ -2135,6 +2147,11 @@ public class AiDraftService {
 
     private void ensurePreviewable(DraftQuoteSnapshot snapshot, EmailDraft draft, Long userId) {
         quoteSetupValidationService.requireCompanyProfileReady(userId);
+        if (snapshot.workItems().stream().anyMatch(work ->
+                work.settlementMode() == SettlementMode.UNSPECIFIED)) {
+            throw new IllegalArgumentException(
+                    "Az ajánlat véglegesítése előtt minden munka elszámolási módját ki kell választani.");
+        }
         if (overallStatus(snapshot, draft) != CalculationStatus.VALID) {
             for (QuoteLineSnapshot line : snapshot.lineItems()) {
                 if (excludedWorkIds(draft).contains(line.workId())) {
@@ -2170,6 +2187,13 @@ public class AiDraftService {
             throw new IllegalArgumentException(tax.taxRegime().equals("REVERSE_CHARGE_UNSUPPORTED")
                     ? "A kiválasztott fordított adózású eset jelenleg nem támogatott."
                     : "ÁFA-körös vállalkozásnál érvényes ÁFA-kulcs szükséges a véglegesítéshez.");
+        }
+    }
+
+    private void requireResolvedSettlementMode(QuoteWorkSnapshot work) {
+        if (work.settlementMode() == SettlementMode.UNSPECIFIED) {
+            throw new IllegalArgumentException(
+                    "Válaszd ki a munka elszámolási módját, mielőtt ajánlati tételt adsz hozzá.");
         }
     }
 

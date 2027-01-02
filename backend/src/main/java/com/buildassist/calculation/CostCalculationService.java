@@ -120,6 +120,12 @@ public final class CostCalculationService {
         }
         uniqueIds(request.workItems().stream().map(WorkItem::id).toList(), "munka", issues);
         Set<String> workIds = new HashSet<>(request.workItems().stream().map(WorkItem::id).toList());
+        request.workItems().stream()
+                .filter(work -> work.settlementMode() == SettlementMode.UNSPECIFIED)
+                .forEach(work -> issues.add(new PricingIssue(
+                        "SETTLEMENT_MODE_REQUIRED",
+                        "Az elszámolási mód kiválasztása szükséges a költségek meghatározásához.",
+                        work.id())));
         List<String> requirementIds = new ArrayList<>();
         request.materialRequirements().forEach(item -> {
             requirementIds.add(item.id());

@@ -25,11 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AiQuoteSnapshotBuilderTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
-    private AiQuoteSnapshotBuilder builder;
+    private TestBuilder builder;
 
     @BeforeEach
     void setUp() {
-        builder = new AiQuoteSnapshotBuilder(objectMapper);
+        builder = new TestBuilder(new AiQuoteSnapshotBuilder(objectMapper));
     }
 
     @Test
@@ -756,8 +756,73 @@ class AiQuoteSnapshotBuilderTest {
     }
 
     @Test
+    void requiresExplicitMatchingSettlementEvidenceAndNeverInfersFromMaterialCatalog() {
+        CatalogItem material = item(34L, "Festékanyag", "m2", CatalogItemType.MATERIAL,
+                "2500", "1200", null, directConfig());
+        String includedText = "Az ár anyaggal és munkadíjjal együtt értendő.";
+        AiQuoteDtos.WorkProposal includedProposal = settlementWork(
+                "included", "MATERIAL_AND_LABOR", "anyaggal és munkadíjjal együtt", "18 m2 fal festése",
+                directLine("included-line", 34L, "area", "18", "m2", "18 m2 fal festése", "m2"));
+        DraftQuoteSnapshot.QuoteLineSnapshot includedLine = builder.build(
+                extraction(includedProposal), List.of(material), includedText + " 18 m2 fal festése.", null)
+                .snapshot().lineItems().getFirst();
+        assertEquals(SettlementMode.MATERIAL_AND_LABOR, includedLine.settlementMode());
+        assertTrue(includedLine.chargeable());
+
+        String laborText = "Csak munkadíj, az anyagot a megrendelő biztosítja.";
+        AiQuoteDtos.WorkProposal laborProposal = settlementWork(
+                "labor-only", "LABOR_ONLY", "Csak munkadíj", laborText,
+                directLine("labor-line", 34L, "area", "18", "m2", laborText, "m2"));
+        DraftQuoteSnapshot.QuoteLineSnapshot laborLine = builder.build(
+                extraction(laborProposal), List.of(material), laborText, null)
+                .snapshot().lineItems().getFirst();
+        assertEquals(SettlementMode.LABOR_ONLY, laborLine.settlementMode());
+        assertFalse(laborLine.chargeable());
+
+        String suppliedText = "Az anyagot én biztosítom.";
+        AiQuoteDtos.WorkProposal suppliedProposal = settlementWork(
+                "customer-material", "CUSTOMER_SUPPLIED_MATERIAL", suppliedText, suppliedText,
+                directLine("supplied-line", 34L, "area", "18", "m2", suppliedText, "m2"));
+        DraftQuoteSnapshot.QuoteLineSnapshot suppliedLine = builder.build(
+                extraction(suppliedProposal), List.of(material), suppliedText, null)
+                .snapshot().lineItems().getFirst();
+        assertEquals(SettlementMode.CUSTOMER_SUPPLIED_MATERIAL, suppliedLine.settlementMode());
+        assertFalse(suppliedLine.chargeable());
+
+        AiQuoteDtos.WorkProposal unspecifiedProposal = settlementWork(
+                "unspecified", "UNSPECIFIED", null, "18 m2 fal festése",
+                directLine("unspecified-line", 34L, "area", "18", "m2", "18 m2 fal festése", "m2"));
+        AiQuoteSnapshotBuilder.BuildResult unresolved = builder.build(
+                extraction(unspecifiedProposal), List.of(material), "18 m2 fal festése.", null);
+        DraftQuoteSnapshot.QuoteLineSnapshot unresolvedLine = unresolved.snapshot().lineItems().getFirst();
+        assertEquals(SettlementMode.UNSPECIFIED, unresolvedLine.settlementMode());
+        assertEquals(CalculationStatus.NEEDS_REVIEW, unresolvedLine.calculationResult().status());
+        assertFalse(unresolvedLine.chargeable());
+        assertNull(unresolvedLine.requiredQuantity());
+        assertNull(unresolvedLine.netLineTotal());
+        assertNull(unresolved.netQuotePrice());
+
+        AiQuoteDtos.WorkProposal mismatchedProposal = settlementWork(
+                "mismatch", "LABOR_ONLY", suppliedText, suppliedText,
+                directLine("mismatch-line", 34L, "area", "18", "m2", suppliedText, "m2"));
+        DraftQuoteSnapshot.QuoteWorkSnapshot mismatched = builder.build(
+                extraction(mismatchedProposal), List.of(material), suppliedText, null)
+                .snapshot().workItems().getFirst();
+        assertEquals(SettlementMode.UNSPECIFIED, mismatched.settlementMode());
+    }
+
+    private AiQuoteDtos.WorkProposal settlementWork(
+            String ref, String mode, String settlementEvidence, String sourceText,
+            AiQuoteDtos.LineProposal line) {
+        return new AiQuoteDtos.WorkProposal(
+                ref, "Fal festése", true, "CUSTOMER_DESCRIPTION", sourceText,
+                new BigDecimal("18"), "m2", mode, settlementEvidence,
+                null, List.of(line), List.of(), List.of());
+    }
+
+    @Test
     void laborOnlyModeKeepsMaterialAsNonChargeableAndMissingLaborCannotBeSilentlyFinalized() {
-        String email = "20 konnektor felszerelése, az anyagot én biztosítom.";
+        String email = "20 konnektor felszerelése. Csak munkadíj, az anyagot én biztosítom.";
         CatalogItem material = item(32L, "Konnektor anyag", "db", CatalogItemType.MATERIAL,
                 "2500", "1200", null, directConfig());
         CatalogItem labor = item(33L, "Konnektor munkadíj", "db", CatalogItemType.LABOR,
@@ -765,7 +830,7 @@ class AiQuoteSnapshotBuilderTest {
         AiQuoteDtos.WorkProposal laborOnly = new AiQuoteDtos.WorkProposal(
                 "labor-only", "20 konnektor", true, "CUSTOMER_EMAIL",
                 "20 konnektor", new BigDecimal("20"), "db", "LABOR_ONLY",
-                "az anyagot én biztosítom", "Csak a szerelési munkadíj.",
+                "Csak munkadíj, az anyagot én biztosítom", "Csak a szerelési munkadíj.",
                 List.of(
                         directLine("labor-only-material", 32L, "count", "20", "db",
                                 "20 konnektor", "db"),
@@ -1147,5 +1212,36 @@ class AiQuoteSnapshotBuilderTest {
 
     private void assertDecimal(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual));
+    }
+
+    private record TestBuilder(AiQuoteSnapshotBuilder delegate) {
+        private AiQuoteSnapshotBuilder.BuildResult build(
+                AiQuoteDtos.StructuredExtraction extraction,
+                List<CatalogItem> catalog,
+                String jobDescription,
+                String contractorNotes) {
+            String evidence = "Az anyag és munkadíj is része az ajánlatnak.";
+            List<AiQuoteDtos.WorkProposal> works = extraction.workItems().stream()
+                    .map(work -> work.settlementMode() != null
+                            && !"UNSPECIFIED".equals(work.settlementMode())
+                            && work.settlementEvidence() == null
+                            ? new AiQuoteDtos.WorkProposal(
+                                    work.workRef(), work.description(), work.explicitlyRequested(), work.source(),
+                                    work.sourceEvidence(), work.requestedQuantity(), work.requestedUnit(),
+                                    work.settlementMode(), evidence, work.explanation(), work.proposedLines(),
+                                    work.missingParameters(), work.assumptions(), work.clarificationQuestions())
+                            : work)
+                    .toList();
+            boolean needsEvidence = works.stream().anyMatch(work ->
+                    evidence.equals(work.settlementEvidence()));
+            AiQuoteDtos.StructuredExtraction prepared = needsEvidence
+                    ? new AiQuoteDtos.StructuredExtraction(
+                            extraction.clientName(), works, extraction.unmappedRequests(),
+                            extraction.reviewWarnings(), extraction.constructionQuoteRequest(), extraction.message())
+                    : extraction;
+            String source = needsEvidence
+                    ? (jobDescription == null ? "" : jobDescription) + " " + evidence : jobDescription;
+            return delegate.build(prepared, catalog, source, contractorNotes);
+        }
     }
 }

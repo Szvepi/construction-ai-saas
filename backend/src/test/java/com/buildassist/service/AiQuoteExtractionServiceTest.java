@@ -15,6 +15,8 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.core.io.DefaultResourceLoader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,7 +33,8 @@ class AiQuoteExtractionServiceTest {
     void sendsJsonAndEmailBracesAsLiteralPromptContent() {
         ChatModel chatModel = mock(ChatModel.class);
         String responseJson = """
-                {"client_name":"Acme","work_items":[],"unmapped_requests":[],"review_warnings":[]}
+                {"client_name":"Acme","work_items":[],"unmapped_requests":[],"review_warnings":[],
+                 "is_construction_quote_request":true,"message":null}
                 """;
         when(chatModel.call(any(Prompt.class)))
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(responseJson)))));
@@ -59,8 +62,16 @@ class AiQuoteExtractionServiceTest {
         List<Message> messages = promptCaptor.getValue().getInstructions();
         Message systemMessage = messages.get(0);
         Message userMessage = messages.get(1);
+        OpenAiChatOptions options = (OpenAiChatOptions) promptCaptor.getValue().getOptions();
+        ResponseFormat responseFormat = options.getResponseFormat();
         String normalizedSystemPrompt = systemMessage.getText().replaceAll("\\s+", " ");
-        assertTrue(systemMessage.getText().contains("\"client_name\": \"string or null\""));
+        assertEquals(ResponseFormat.Type.JSON_SCHEMA, responseFormat.getType());
+        assertEquals("ai_quote_extraction", responseFormat.getJsonSchema().getName());
+        assertTrue(responseFormat.getJsonSchema().getStrict());
+        assertTrue(systemMessage.getText().contains(new AiQuoteExtractionJsonSchema(new ObjectMapper())
+                .formatInstructions(responseFormat.getJsonSchema().getSchema())));
+        assertTrue(systemMessage.getText().contains("\"client_name\""));
+        assertTrue(systemMessage.getText().contains("\"type\":[\"string\",\"null\"]"));
         assertTrue(systemMessage.getText().contains("concise, professional Hungarian"));
         assertTrue(systemMessage.getText().contains("do not impose a fixed response-length limit"));
         assertTrue(normalizedSystemPrompt.contains("not per descriptive attribute"));
@@ -90,7 +101,8 @@ class AiQuoteExtractionServiceTest {
         ChatModel chatModel = mock(ChatModel.class);
         when(chatModel.call(any(Prompt.class)))
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(
-                        "{\"client_name\":null,\"work_items\":[],\"unmapped_requests\":[],\"review_warnings\":[]}")))));
+                        "{\"client_name\":null,\"work_items\":[],\"unmapped_requests\":[],"
+                                + "\"review_warnings\":[],\"is_construction_quote_request\":true,\"message\":null}")))));
         AiQuoteExtractionService service =
                 new AiQuoteExtractionService(
                         chatModel, new ObjectMapper().findAndRegisterModules(), promptBuilder());
