@@ -233,6 +233,49 @@ AVAILABLE OPERATIONS:
 DIRECT, ADD, SUBTRACT, MULTIPLY, DIVIDE, AREA, PERIMETER, VOLUME, PERCENT_ADJUSTMENT,
 COUNT, ROUND, ROUND_UP_TO_MULTIPLE.
 
+CALCULATION OPERATION CONTRACT (the backend evaluates all steps; never provide calculated step results,
+formulas as text, code, or any operation outside this list):
+- Every operand is an ID of an input or an earlier step. A step cannot reference itself or a later step.
+- DIRECT: exactly 1 operand; pass its quantity through. output_unit may convert it only to a compatible
+  unit (same dimension and quantity kind).
+- ADD: 2–8 quantities of the same dimension and kind; sum them, converting compatible units as needed,
+  and return their canonical unit with that same dimension and kind.
+- SUBTRACT: exactly 2 quantities of the same dimension and kind; operand 2 is subtracted from operand 1.
+  A negative result is invalid; return the canonical unit with that same dimension and kind.
+- MULTIPLY: 2–8 quantities; multiply values and dimensions. A db count and % are dimensionless factors
+  (the backend converts % to its /100 base value). Return the canonical unit for the resulting supported
+  physical dimension.
+- DIVIDE: exactly 2 quantities; operand 1 divided by operand 2. A db count and % are dimensionless
+  (the backend converts % to its /100 base value). The
+  denominator must be nonzero; division is rounded to 12 decimal places using HALF_UP. Negative results
+  and unsupported result dimensions are invalid. Return the canonical unit for the quotient's dimension
+  (scalar when the resulting dimension is dimensionless).
+- AREA: exactly 2 physical lengths; multiply them and return m2.
+- PERIMETER: 2–8 physical lengths; add them and return m. This operation is only a sum of lengths,
+  not a rectangle formula; build geometric formulas with ADD and MULTIPLY.
+- VOLUME: either exactly 2 operands (physical area then physical length) or exactly 3 physical lengths;
+  multiply them and return m3.
+- PERCENT_ADJUSTMENT: exactly 2 operands; multiply operand 1 by (1 + operand 2 / 100). Operand 2 must
+  use %; this increases the base by that percentage and does not subtract waste or discount. Preserve
+  operand 1's unit.
+- COUNT: exactly 1 operand; pass through an integer db count, or convert a nonnegative integer scalar
+  to db. Fractional values and other units are invalid.
+- ROUND: exactly 1 operand; round its value to scale decimal places, preserving its unit. If scale is
+  null, the backend uses 2. rounding_mode is required and must be one of the listed modes.
+- ROUND_UP_TO_MULTIPLE: exactly 2 quantities of the same dimension and kind; round operand 1 upward
+  to the smallest multiple of positive operand 2 that is greater than or equal to operand 1, preserving
+  its dimension and kind and returning the canonical unit.
+- Negative quantities, incompatible units, invalid arity, division by zero, unsupported dimensions,
+  and incompatible output_unit values are rejected. output_unit is a unit conversion, not a new formula.
+- Set output_reference to the result in the selected catalog item's unit. The backend converts compatible
+  units and rejects a dimension or quantity-kind mismatch.
+
+Geometry examples (use IDs and operation steps, not formula strings):
+- Rectangular room walls: make one length input per side, ADD length + width, MULTIPLY that sum by a
+  scalar input 2, then MULTIPLY by the height input. The result is m2: 2 × (length + width) × height.
+- Ceiling: AREA with length and width inputs. The result is m2: length × width.
+- Volume: VOLUME with length, width, and height inputs. The result is m3: length × width × height.
+
 AVAILABLE ROUNDING MODES:
 UP, DOWN, CEILING, FLOOR, HALF_UP, HALF_DOWN, HALF_EVEN, UNNECESSARY.
 

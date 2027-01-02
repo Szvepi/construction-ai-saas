@@ -362,6 +362,94 @@ class DeterministicQuantityCalculatorTest {
         assertNotNull(first.trace().get(0).result());
     }
 
+    @Test
+    void calculatesRoomWallsCeilingAndVolumeFromGeometryInputs() {
+        CalculationPlan plan = new CalculationPlan(
+                List.of(input("length", "5", "m"), input("width", "4", "m"),
+                        input("height", "2.7", "m"), input("two", "2", "scalar")),
+                List.of(
+                        step("length-plus-width", CalculationOperation.ADD, "length", "width"),
+                        step("double-perimeter", CalculationOperation.MULTIPLY, "length-plus-width", "two"),
+                        step("walls", CalculationOperation.MULTIPLY, "double-perimeter", "height"),
+                        step("ceiling", CalculationOperation.AREA, "length", "width"),
+                        step("volume", CalculationOperation.VOLUME, "length", "width", "height")),
+                "walls", List.of());
+
+        CalculationResult result = calculator.calculate(plan);
+
+        assertQuantity(result, "48.6", QuantityUnit.SQUARE_METER);
+        assertQuantity(trace(result, "ceiling"), "20", QuantityUnit.SQUARE_METER);
+        assertQuantity(trace(result, "volume"), "54", QuantityUnit.CUBIC_METER);
+    }
+
+    @Test
+    void rejectsInvalidArityForEveryOperation() {
+        List<CalculationOperation> operations = List.of(CalculationOperation.values());
+        for (CalculationOperation operation : operations) {
+            List<String> operands = switch (operation) {
+                case DIRECT, COUNT, ROUND -> List.of("x", "x");
+                case ADD, PERIMETER, MULTIPLY -> List.of("x");
+                case SUBTRACT, DIVIDE, AREA, PERCENT_ADJUSTMENT, ROUND_UP_TO_MULTIPLE -> List.of("x");
+                case VOLUME -> List.of("x");
+            };
+            CalculationStep invalidStep = new CalculationStep("out", operation, operands, null,
+                    operation == CalculationOperation.ROUND ? 2 : null,
+                    operation == CalculationOperation.ROUND ? RoundingMode.HALF_UP : null);
+            CalculationResult result = calculator.calculate(new CalculationPlan(
+                    List.of(input("x", "2", "m")), List.of(invalidStep), "out", List.of()));
+            assertEquals(CalculationStatus.INVALID, result.status(), operation.toString());
+        }
+    }
+
+    @Test
+    void rejectsIncompatibleDimensionsAndOutputUnitsForOperations() {
+        List<CalculationPlan> invalidPlans = List.of(
+                new CalculationPlan(List.of(input("x", "2", "m")),
+                        List.of(new CalculationStep("out", CalculationOperation.DIRECT,
+                                List.of("x"), "m2", null, null)), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "m2")),
+                        List.of(step("out", CalculationOperation.ADD, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "db")),
+                        List.of(step("out", CalculationOperation.SUBTRACT, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "kg"), input("y", "1", "m")),
+                        List.of(step("out", CalculationOperation.MULTIPLY, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "kg"), input("y", "1", "m")),
+                        List.of(step("out", CalculationOperation.DIVIDE, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "m2")),
+                        List.of(step("out", CalculationOperation.AREA, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "kg")),
+                        List.of(step("out", CalculationOperation.PERIMETER, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m2"), input("y", "1", "kg")),
+                        List.of(step("out", CalculationOperation.VOLUME, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "scalar")),
+                        List.of(step("out", CalculationOperation.PERCENT_ADJUSTMENT, "x", "y")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m")),
+                        List.of(step("out", CalculationOperation.COUNT, "x")), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m")),
+                        List.of(new CalculationStep("out", CalculationOperation.ROUND,
+                                List.of("x"), "m2", 2, RoundingMode.HALF_UP)), "out", List.of()),
+                new CalculationPlan(List.of(input("x", "2", "m"), input("y", "1", "m2")),
+                        List.of(step("out", CalculationOperation.ROUND_UP_TO_MULTIPLE, "x", "y")), "out", List.of()));
+
+        for (CalculationPlan plan : invalidPlans) {
+            assertEquals(CalculationStatus.INVALID, calculator.calculate(plan).status(), plan.toString());
+        }
+    }
+
+    @Test
+    void rejectsFractionalCountValuesAndHandlesUnnecessaryRoundingSafely() {
+        CalculationResult fractionalCount = calculate(
+                input("count", "1.5", "db"),
+                List.of(step("out", CalculationOperation.COUNT, "count")), "out");
+        CalculationResult unnecessaryRounding = calculate(
+                input("value", "1.25", "m"),
+                List.of(step("out", CalculationOperation.ROUND,
+                        List.of("value"), null, 1, RoundingMode.UNNECESSARY)), "out");
+
+        assertEquals(CalculationStatus.INVALID, fractionalCount.status());
+        assertEquals(CalculationStatus.INVALID, unnecessaryRounding.status());
+    }
+
     private CalculationResult calculate(
             CalculationInput first, List<CalculationStep> steps, String outputReference) {
         return calculator.calculate(new CalculationPlan(List.of(first), steps, outputReference, List.of()));

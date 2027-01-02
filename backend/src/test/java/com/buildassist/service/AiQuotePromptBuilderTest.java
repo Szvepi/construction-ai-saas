@@ -85,6 +85,23 @@ class AiQuotePromptBuilderTest {
     }
 
     @Test
+    void sharedPromptDefinesCalculationOperationsAndGeometryExamples() {
+        String prompt = promptBuilder.buildSystemPrompt(TradeProfile.GENERAL, "FORMAT")
+                .replaceAll("\\s+", " ");
+
+        assertTrue(prompt.contains("DIRECT: exactly 1 operand; pass its quantity through."));
+        assertTrue(prompt.contains("ADD: 2–8 quantities of the same dimension and kind"));
+        assertTrue(prompt.contains("DIVIDE: exactly 2 quantities"));
+        assertTrue(prompt.contains("12 decimal places using HALF_UP"));
+        assertTrue(prompt.contains("PERCENT_ADJUSTMENT: exactly 2 operands"));
+        assertTrue(prompt.contains("ROUND_UP_TO_MULTIPLE: exactly 2 quantities"));
+        assertTrue(prompt.contains("2 × (length + width) × height"));
+        assertTrue(prompt.contains("Ceiling: AREA with length and width inputs"));
+        assertTrue(prompt.contains("Volume: VOLUME with length, width, and height inputs"));
+        assertTrue(prompt.contains("never provide calculated step results"));
+    }
+
+    @Test
     void paintingGuidanceSelectsOneRelevantCatalogItemForCombinedAreas() {
         String paintingPrompt = promptBuilder.buildSystemPrompt(TradeProfile.PAINTING, "FORMAT");
         String normalizedPaintingPrompt = paintingPrompt.replaceAll("\\s+", " ");

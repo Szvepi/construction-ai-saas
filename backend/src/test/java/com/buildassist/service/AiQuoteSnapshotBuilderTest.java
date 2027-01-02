@@ -100,6 +100,25 @@ class AiQuoteSnapshotBuilderTest {
     }
 
     @Test
+    void rejectsCalculationOutputThatDoesNotMatchCatalogItemUnit() {
+        String email = "18 m hosszú munkát kérek.";
+        CatalogItem catalogItem = item(90L, "Fal festése", "m2", CatalogItemType.LABOR,
+                "1000", null, "400", directConfig());
+        AiQuoteDtos.WorkProposal proposal = work(
+                "wall-paint", "Fal festése", email, new BigDecimal("18"), "m",
+                List.of(directLine("wall-paint-line", 90L, "length", "18", "m", email, "m")));
+
+        AiQuoteSnapshotBuilder.BuildResult result = builder.build(
+                extraction(proposal), List.of(catalogItem), email, null);
+
+        DraftQuoteSnapshot.QuoteLineSnapshot line = result.snapshot().lineItems().getFirst();
+        assertEquals(CalculationStatus.INVALID, line.calculationResult().status());
+        assertTrue(line.calculationResult().issues().stream()
+                .anyMatch(issue -> issue.code().equals("CATALOG_UNIT_MISMATCH")));
+        assertNull(line.requiredQuantity());
+    }
+
+    @Test
     void verifiesContractorNoteEvidenceAgainstContractorNotesOnly() {
         String jobDescription = "Kérem a fürdőszoba burkolását.";
         String contractorNote = "A burkolandó felület 12 m².";

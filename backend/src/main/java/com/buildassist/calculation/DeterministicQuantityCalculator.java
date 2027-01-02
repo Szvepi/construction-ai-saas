@@ -239,6 +239,9 @@ public final class DeterministicQuantityCalculator {
         requireArity(step, 1, 1);
         Quantity value = values.get(0);
         if (value.unit().semantic() == QuantityUnit.Semantic.COUNT) {
+            if (value.value().stripTrailingZeros().scale() > 0) {
+                throw new IllegalArgumentException("A darabszám nemnegatív egész szám legyen.");
+            }
             return value;
         }
         if (value.unit().semantic() != QuantityUnit.Semantic.SCALAR
